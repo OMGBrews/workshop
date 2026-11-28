@@ -3,6 +3,17 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **The definition-of-done checker can report what a page declares.**
+  `Tools/check-definition-of-done.sh <repo-root> --records FILE` writes the
+  profile keys, every stage's requirements or answer, the known gaps, and
+  scheduled verification as tab-separated records, read by the same parse that
+  produces the verdict, with the validated word beside each value checked
+  against a fixed list. Every run that reaches a verdict writes a format line
+  and an outcome line; values follow only for a conformant or incomplete page.
+  Stdout and exit status are unchanged, with or without the option. The form is
+  described under "Records" in `docs/definition-of-done-schema.md`. Nothing to
+  adopt: consumers that want the values pass the option.
+
 - **The `ship` skill is now `land`.** Claude Code 2.1.331 added a built-in
   listed as `ship-local (ship)` that shadows a project skill of the same name, so
   typing the command ran the built-in, which always opens a pull request, never

@@ -726,6 +726,198 @@ PY
 }
 expect "the unfilled template fails" 1 local unfilled "FAIL 1" "FAIL 3" "key \`Profile:\` is empty" "FAIL 4" "FAIL 9" "clause(s) failed"
 
+# --- --records: what the page declares, from the same parse ------------------------------
+# Each case runs the checker twice, with and without --records, and requires
+# the same stdout and exit status from both before it reads the file. The file
+# is pre-filled with a stale line, so a run that never wrote it cannot match.
+# Expected records are written with `|` between fields and turned into tabs.
+records_of() { tr '|' '\t'; }
+# expect_records <label> <want-exit> <profile> <mutate-fn|NONE> <expected-file>
+expect_records() {
+    local label="$1" want="$2" profile="$3" fn="$4" expected="$5"
+    local d="$TMP/case" rf="$TMP/records.tsv" plain with rc_plain=0 rc_with=0
+    rm -rf "$d"
+    make_fixture "$d" "$profile"
+    if [ "$fn" != NONE ]; then
+        "$fn" "$d"
+    fi
+    printf 'stale\n' >"$rf"
+    plain=$(bash "$SCRIPT" "$d" 2>&1) || rc_plain=$?
+    with=$(bash "$SCRIPT" "$d" --records "$rf" 2>&1) || rc_with=$?
+    if [ "$rc_with" -ne "$want" ] || [ "$rc_plain" -ne "$rc_with" ] || [ "$plain" != "$with" ]; then
+        fail "$label: exit $rc_with with --records and $rc_plain without, wanted $want from both with identical output"
+        printf '%s\n' "$plain" "--- with --records:" "$with" | sed 's/^/    /'
+        return
+    fi
+    if ! diff -u "$expected" "$rf" >"$TMP/records.diff" 2>&1; then
+        fail "$label: records differ from the expected file"
+        sed 's/^/    /' "$TMP/records.diff"
+        return
+    fi
+    ok "$label"
+}
+
+records_of >"$TMP/want-local" <<'EOF'
+format|-|-|-|1
+outcome|-|-|-|conformant
+profile|Repository profile|-|Declared unit|`example/tool`, a standalone clone.
+profile|Repository profile|-|Profile|[active local software](../../workshop/docs/verification-profiles.md#profiles).
+word|Repository profile|-|Profile|active local software
+profile|Repository profile|-|Production evidence|Not applicable — active local software.
+profile|Repository profile|-|Default landing route|authorized direct push.
+word|Repository profile|-|Default landing route|authorized direct push
+profile|Repository profile|-|Landing enforcement|procedural.
+word|Repository profile|-|Landing enforcement|procedural
+profile|Repository profile|-|Enforcement evidence|nothing blocks a push to `main`; the procedure is this page.
+profile|Repository profile|-|Strengthened for|none.
+answer|Pre-commit feedback|-|-|None — no hooks or local checks are configured.
+requirement|Landing requirements|Verification suite|-|-
+value|Landing requirements|Verification suite|Command|`make check`
+value|Landing requirements|Verification suite|Pass condition|exit 0 from a standalone clone.
+value|Landing requirements|Verification suite|Applies to|every change.
+value|Landing requirements|Verification suite|Evidence type|automated
+word|Landing requirements|Verification suite|Evidence type|automated
+value|Landing requirements|Verification suite|Enforcement|procedural
+word|Landing requirements|Verification suite|Enforcement|procedural
+value|Landing requirements|Verification suite|Evidence state|available
+word|Landing requirements|Verification suite|Evidence state|available
+value|Landing requirements|Verification suite|CI status|none
+requirement|Landing requirements|Shell lint|-|-
+value|Landing requirements|Shell lint|Command|`bash scripts/lint.sh`
+value|Landing requirements|Shell lint|Pass condition|exit 0 after reading every tracked shell script.
+value|Landing requirements|Shell lint|Applies to|shell scripts.
+value|Landing requirements|Shell lint|Evidence type|automated
+word|Landing requirements|Shell lint|Evidence type|automated
+value|Landing requirements|Shell lint|Enforcement|advisory
+word|Landing requirements|Shell lint|Enforcement|advisory
+value|Landing requirements|Shell lint|Evidence state|available
+word|Landing requirements|Shell lint|Evidence state|available
+value|Landing requirements|Shell lint|CI status|none
+answer|Release requirements|-|-|Not applicable — nothing is released or published.
+answer|Deployment requirements|-|-|Not applicable — nothing is deployed.
+gap|Known gaps|-|-|No CI runs the suite; landing is procedural.
+absent|Scheduled verification|-|-|-
+EOF
+expect_records "--records pins every value of a conformant page" 0 local NONE "$TMP/want-local"
+
+# Wrapped answers and bullets, text after a requirement's name, further
+# sub-lines with and without a colon, the escapes, and a scheduled entry.
+records_variety() {
+    replace "$1/$P" 'None — no hooks or local checks are configured.' \
+        $'None — no hooks or local\nchecks are configured.\n\nA second paragraph is not part of the answer.'
+    replace "$1/$P" '- **Shell lint**' '- **Shell lint** (strengthened for `C:\tools`'
+    replace "$1/$P" $'  - Command: `bash scripts/lint.sh`' $'  paths)\n  - Command: `bash scripts/lint.sh`'
+    replace "$1/$P" $'  - CI status: none\n\n### Docs-only surface' \
+        $'  - CI status: none\n  - Runs at 10:00 on weekdays.\n  - -\n  - Owner:\tthe\n    maintainer\n\n### Docs-only surface'
+    replace "$1/$P" '- No CI runs the suite; landing is procedural.' \
+        $'- No CI runs the suite;\n  landing is procedural.\n- A second gap.'
+    sched_cond "$1"
+}
+{ sed -n '1,24p' "$TMP/want-local"; records_of <<'EOF'
+requirement|Landing requirements|Shell lint|-|(strengthened for `C:\\tools` paths)
+value|Landing requirements|Shell lint|Command|`bash scripts/lint.sh`
+value|Landing requirements|Shell lint|Pass condition|exit 0 after reading every tracked shell script.
+value|Landing requirements|Shell lint|Applies to|shell scripts.
+value|Landing requirements|Shell lint|Evidence type|automated
+word|Landing requirements|Shell lint|Evidence type|automated
+value|Landing requirements|Shell lint|Enforcement|advisory
+word|Landing requirements|Shell lint|Enforcement|advisory
+value|Landing requirements|Shell lint|Evidence state|available
+word|Landing requirements|Shell lint|Evidence state|available
+value|Landing requirements|Shell lint|CI status|none
+note|Landing requirements|Shell lint|-|Runs at 10:00 on weekdays.
+note|Landing requirements|Shell lint|-|\-
+note|Landing requirements|Shell lint|-|Owner:\tthe maintainer
+answer|Release requirements|-|-|Not applicable — nothing is released or published.
+answer|Deployment requirements|-|-|Not applicable — nothing is deployed.
+gap|Known gaps|-|-|No CI runs the suite; landing is procedural.
+gap|Known gaps|-|-|A second gap.
+requirement|Scheduled verification|Nightly slow suite|-|-
+value|Scheduled verification|Nightly slow suite|Command|`bash scripts/slow.sh`
+value|Scheduled verification|Nightly slow suite|Pass condition|exit 0 from a standalone clone.
+value|Scheduled verification|Nightly slow suite|Schedule|nightly at 03:00 UTC.
+value|Scheduled verification|Nightly slow suite|Runs in|the maintainer's build host, through cron.
+value|Scheduled verification|Nightly slow suite|Conditional on|the fingerprint of `scripts/`, `Makefile`, and the tool versions the suite prints.
+value|Scheduled verification|Nightly slow suite|Skip report|the run prints `skipped` and names the last passing run.
+value|Scheduled verification|Nightly slow suite|Failure report|an email to the maintainer.
+value|Scheduled verification|Nightly slow suite|Evidence type|automated
+word|Scheduled verification|Nightly slow suite|Evidence type|automated
+value|Scheduled verification|Nightly slow suite|Evidence state|available
+word|Scheduled verification|Nightly slow suite|Evidence state|available
+EOF
+} >"$TMP/want-variety"
+# The wrapped Pre-commit answer joins into the line the plain fixture already pins.
+expect_records "--records joins wrapped values, keeps further sub-lines whole, and escapes" 0 local records_variety "$TMP/want-variety"
+
+# A None answer for scheduled verification and for known gaps.
+records_none_answers() {
+    sched_none "$1"
+    replace "$1/$P" '- No CI runs the suite; landing is procedural.' $'None — the suite was read for gaps\nand none was found.'
+}
+{ sed -n '1,37p' "$TMP/want-local"; records_of <<'EOF'
+answer|Known gaps|-|-|None — the suite was read for gaps and none was found.
+answer|Scheduled verification|-|-|None — landing already runs the whole suite on every change.
+EOF
+} >"$TMP/want-none-answers"
+expect_records "--records carries None answers for known gaps and scheduled verification" 0 local records_none_answers "$TMP/want-none-answers"
+
+# Every other outcome: the two header records and no values.
+records_header() { records_of >"$TMP/want-$1" <<EOF
+format|-|-|-|1
+outcome|-|-|-|$1
+EOF
+}
+records_header transitional
+expect_records "--records on an older page holds only the header, outcome transitional" 0 local old_shape "$TMP/want-transitional"
+records_header failing
+expect_records "--records on a failing page holds only the header, outcome failing" 1 local bad_le "$TMP/want-failing"
+expect_records "--records on a failing older page is failing, not transitional" 1 local heading_only "$TMP/want-failing"
+records_header missing
+expect_records "--records on a missing page holds only the header, outcome missing" 1 local no_page "$TMP/want-missing"
+
+# Incomplete still carries values: the page itself conforms.
+rm -rf "$TMP/case"
+make_fixture "$TMP/case" local
+submodule_uninit "$TMP/case"
+rc=0
+out=$(bash "$SCRIPT" "$TMP/case" --records "$TMP/records.tsv" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(sed -n 2p "$TMP/records.tsv")" = "$(printf 'outcome\t-\t-\t-\tincomplete')" ] \
+   && grep -Fqx "$(printf 'value\tLanding requirements\tShell lint\tCommand\t`bash lib/tools/check.sh`')" "$TMP/records.tsv"; then
+    ok "--records on an incomplete page carries the outcome and the values"
+else
+    fail "--records on an incomplete page: exit $rc"
+    printf '%s\n' "$out" "--- records:" "$(cat "$TMP/records.tsv" 2>&1)" | sed 's/^/    /'
+fi
+
+# The file is cleared as soon as the arguments are read, so a usage error
+# cannot leave an earlier run's values; a relative FILE is the caller's.
+printf 'stale\n' >"$TMP/records.tsv"
+rc=0
+out=$(bash "$SCRIPT" "$TMP/case" --records "$TMP/records.tsv" --bogus 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -e "$TMP/records.tsv" ] && printf '%s\n' "$out" | grep -Fq "usage: bash Tools/check-definition-of-done.sh"; then
+    ok "a usage error after --records removes the earlier file"
+else
+    fail "usage error with --records: exit $rc, file present: $([ -e "$TMP/records.tsv" ] && echo yes || echo no)"
+    printf '%s\n' "$out" | sed 's/^/    /'
+fi
+rc=0
+out=$(bash "$SCRIPT" "$TMP/case" --records 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && printf '%s\n' "$out" | grep -Fq -- "--records needs a FILE"; then
+    ok "--records without a FILE is a usage error"
+else
+    fail "--records without a FILE: exit $rc, wanted 2"
+    printf '%s\n' "$out" | sed 's/^/    /'
+fi
+mkdir -p "$TMP/caller"
+rc=0
+out=$(cd "$TMP/caller" && bash "$SCRIPT" "$TMP/case" --records rel.tsv 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(sed -n 1p "$TMP/caller/rel.tsv" 2>/dev/null)" = "$(printf 'format\t-\t-\t-\t1')" ] && [ ! -e "$TMP/case/rel.tsv" ]; then
+    ok "a relative --records FILE resolves against the caller's directory"
+else
+    fail "relative --records FILE: exit $rc"
+    printf '%s\n' "$out" | sed 's/^/    /'
+fi
+
 # --- the same verdict through a Workshop mount -------------------------------------------
 # A plain copy of this checkout's tracked files, plus the checker itself in case
 # it is not committed yet, is what a consumer's workshop/ mount holds.
