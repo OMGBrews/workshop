@@ -23,10 +23,33 @@
 #   definition of done: N clause(s) failed
 #
 # Usage: bash Tools/check-definition-of-done.sh <repo-root> [--conformant]
+#            [--records FILE]
 # Exit 0 -> conformant, transitional, or incomplete.  Exit 1 -> at least one
 # clause failed, or, under --conformant, the page is transitional or
 # incomplete.  Exit 2 -> usage error.  The text, not the number, is the
 # diagnostic interface.
+#
+# --records FILE also writes what the page declares, as read by the same parse
+# that produces the clause lines, so a consumer never reads the page itself.
+# Stdout and the exit status are unchanged by it. Any existing FILE is removed
+# as soon as the arguments are read; a relative FILE resolves against the
+# caller's directory. After every run that reaches a verdict, FILE holds one
+# record per line, five tab-separated fields: kind, section, name, label,
+# value. Backslash, tab, and line break in a field are written `\\`, `\t`,
+# and `\n`; a field with nothing to say is `-`, and a field whose text is
+# exactly `-` is written `\-`. The first two records are always
+#   format   -  -  -  1
+#   outcome  -  -  -  conformant | incomplete | transitional | failing | missing
+# and value records follow only for conformant and incomplete:
+#   profile      Repository profile  -        key    value as written
+#   word         section             name|-   label  the validated word
+#   answer       section             -        -      a None/Not applicable answer
+#   requirement  section             name     -      text after the bold name
+#   value        section             name     label  value as written
+#   note         section             name     -      a further sub-line, whole
+#   gap          Known gaps          -        -      one bullet as written
+#   absent       Scheduled verification  -    -      -
+# docs/definition-of-done-schema.md ("Records") is the full description.
 #
 # The check never queries GitHub. A platform-enforced declaration must carry a
 # dated observation citation; whether the platform still agrees is a live audit,
@@ -42,23 +65,41 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: bash Tools/check-definition-of-done.sh <repo-root> [--conformant]" >&2
+    echo "usage: bash Tools/check-definition-of-done.sh <repo-root> [--conformant] [--records FILE]" >&2
     echo "  one repo-root argument is required — a default would silently audit the wrong tree" >&2
     exit 2
 }
 
 conformant_only=0
 root=""
-for arg in "$@"; do
-    case "$arg" in
+records=""
+bad_args=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --conformant) conformant_only=1 ;;
-        -*) echo "unknown option: $arg" >&2; usage ;;
+        --records)
+            case "${2:-}" in
+                '' | -*) echo "--records needs a FILE" >&2; bad_args=1 ;;
+                *) records="$2"; shift ;;
+            esac
+            ;;
+        -*) echo "unknown option: $1" >&2; bad_args=1 ;;
         *)
-            [ -z "$root" ] || usage
-            root="$arg"
+            [ -z "$root" ] || bad_args=1
+            root="$1"
             ;;
     esac
+    shift
 done
+# The records file is made absolute and cleared before anything can stop the
+# run, so no exit — a usage error included — leaves an earlier run's values.
+if [ -n "$records" ]; then
+    case "$records" in /*) ;; *) records="$(pwd)/$records" ;; esac
+    if [ -d "$records" ]; then echo "--records names a directory: '$records'" >&2; exit 2; fi
+    rm -f -- "$records"
+    if [ ! -d "$(dirname -- "$records")" ]; then echo "--records directory does not exist: '$records'" >&2; exit 2; fi
+fi
+[ "$bad_args" -eq 0 ] || usage
 [ -n "$root" ] || usage
 cd "$root" || { echo "cannot enter '$root'" >&2; exit 2; }
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -77,11 +118,34 @@ trap 'rm -rf "$work"' EXIT
 
 failures=0
 unavailable=0
+outcome=""      # set to `missing` or `transitional` before verdict() is reached
 
 pass() { printf 'ok   %-2s %s\n' "$1" "$2"; }
 fail() { printf 'FAIL %-2s %s\n' "$1" "$2"; failures=$((failures + 1)); }
 
+# write_records: the --records file, written once, as verdict() exits. The
+# outcome word is computed here, not taken from verdict()'s argument, which is
+# ignored whenever a clause failed. Value records come from the parser's `V`
+# lines; they are absent before the parser has run (a missing or older page).
+write_records() {
+    local o
+    if [ "$outcome" = missing ]; then o=missing
+    elif [ "$failures" -ne 0 ]; then o=failing
+    elif [ -n "$outcome" ]; then o="$outcome"
+    elif [ "$unavailable" -ne 0 ]; then o=incomplete
+    else o=conformant
+    fi
+    {
+        printf 'format\t-\t-\t-\t1\n'
+        printf 'outcome\t-\t-\t-\t%s\n' "$o"
+        if { [ "$o" = conformant ] || [ "$o" = incomplete ]; } && [ -f "$work/records" ]; then
+            awk 'substr($0, 1, 2) == "V\t" { print substr($0, 3) }' "$work/records"
+        fi
+    } >"$records" || { echo "cannot write --records file '$records'" >&2; exit 2; }
+}
+
 verdict() {
+    [ -z "$records" ] || write_records
     echo
     if [ "$failures" -ne 0 ]; then
         echo "definition of done: $failures clause(s) failed"
@@ -103,6 +167,7 @@ verdict() {
 echo "== definition of done: $root"
 
 if [ ! -f "$page" ]; then
+    outcome=missing
     fail 0 "docs/work/definition-of-done.md is missing — every repo states its required evidence here, and a repo with no automated checks owes the one line that says so"
     verdict failed
 fi
@@ -150,6 +215,7 @@ if ! grep -q '^## Repository profile[[:space:]]*$' "$work/page.md" \
     else
         pass t "docs/work/definition-of-done.md ($heading heading, $body content line(s)) has no '## Repository profile' — read as the older single-table shape, which docs/definition-of-done-schema.md treats as transitional; the schema clauses do not apply until it migrates"
     fi
+    outcome=transitional
     verdict "transitional (older shape)"
 fi
 
@@ -158,8 +224,42 @@ fi
 #   F <tab> clause <tab> problem      a failure
 #   O <tab> clause <tab> summary      the clause held
 #   C <tab> section <tab> requirement <tab> command   a Command: value to resolve
+#   V <tab> one --records record, already escaped, printed from END in page order
 LC_ALL=C awk '
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+# One --records field: "" is `-`, a literal `-` is `\-`, and backslash, tab,
+# and line break are escaped so every record is one line of five fields.
+function esc(s,   out, c, i, n) {
+    if (s == "") return "-"
+    if (s == "-") return "\\-"
+    out = ""; n = length(s)
+    for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\t") out = out "\\t"
+        else if (c == "\n") out = out "\\n"
+        else out = out c
+    }
+    return out
+}
+# rec(kind, section, name, label, value): buffer one value record. The scan
+# finds requirements before END validates the profile, so records are held
+# here and printed from END with the profile records first.
+function rec(kind, s, n, l, v) {
+    nrec++; recs[nrec] = "V\t" kind "\t" esc(s) "\t" esc(n) "\t" esc(l) "\t" esc(v)
+}
+# The records for a section that has just ended: its None/Not applicable
+# answer, or its known-gap bullets. Requirements are recorded as they close.
+function close_sect(   i) {
+    if (is_stage(sect)) {
+        if (nreq[sect] == 0 && (sect in ans)) rec("answer", sect, "", "", ans[sect])
+    } else if (sect == "Known gaps") {
+        if (gap_kind == "none") rec("answer", sect, "", "", gapans)
+        else for (i = 1; i <= ngaps; i++) rec("gap", sect, "", "", gaptext[i])
+    } else if (sect == "Scheduled verification") {
+        if (nsched_entries == 0 && sched_opened) rec("answer", sect, "", "", schedans)
+    }
+}
 # A one-word value: trimmed, backticks and one trailing period removed, lowercased.
 function token(s) {
     s = trim(s); gsub(/`/, "", s); sub(/\.$/, "", s); return tolower(trim(s))
@@ -184,7 +284,7 @@ function is_stage(s) {
            s == "Release requirements" || s == "Deployment requirements"
 }
 function close_sub() {
-    if (nsub > 0) subval[nsub] = trim(subval[nsub])
+    if (nsub > 0) { subval[nsub] = trim(subval[nsub]); subraw[nsub] = trim(subraw[nsub]) }
 }
 function close_req(   want, n, i, k, lab, val, tok, labels, nl, fixed, ci_ok) {
     if (!inreq) return
@@ -194,6 +294,20 @@ function close_req(   want, n, i, k, lab, val, tok, labels, nl, fixed, ci_ok) {
     fixed = "Command|Pass condition|Applies to|Evidence type|Enforcement|Evidence state"
     if (ci_ok) fixed = fixed "|CI status"
     nl = split(fixed, labels, "|")
+    # Records: a sub-line in a fixed position under its fixed label is a value,
+    # spelled as the schema spells the label; anything past the fixed ones is a
+    # note carrying the whole sub-line, never split at a colon. Only nsub
+    # entries are read: the arrays keep stale entries from earlier requirements.
+    rec("requirement", reqsect, reqname, "", trim(reqrest))
+    for (i = 1; i <= nsub; i++) {
+        if (i <= nl && tolower(sublab[i]) == tolower(labels[i])) {
+            rec("value", reqsect, reqname, labels[i], subval[i])
+            if (labels[i] == "Evidence type" || labels[i] == "Enforcement" || labels[i] == "Evidence state")
+                rec("word", reqsect, reqname, labels[i], token(subval[i]))
+        } else {
+            rec("note", reqsect, reqname, "", subraw[i])
+        }
+    }
     # CI status outside landing is named on its own, then left out of the
     # positional comparison so it reads as one problem, not two.
     n = 0
@@ -251,7 +365,7 @@ function close_req(   want, n, i, k, lab, val, tok, labels, nl, fixed, ci_ok) {
 # feeds land_max, platform_declared, or strengthened_seen, and every problem is
 # filed under clause 10 rather than clause 4.
 function close_ssub() {
-    if (snsub > 0) ssubval[snsub] = trim(ssubval[snsub])
+    if (snsub > 0) { ssubval[snsub] = trim(ssubval[snsub]); ssubraw[snsub] = trim(ssubraw[snsub]) }
 }
 function close_sched(   want, n, i, k, lab, val, tok, low, labels, nl, fixed, cond, skip, where) {
     if (!insched) return
@@ -260,6 +374,17 @@ function close_sched(   want, n, i, k, lab, val, tok, low, labels, nl, fixed, co
     where = "`## Scheduled verification` entry **" schedname "**"
     fixed = "Command|Pass condition|Schedule|Runs in|Conditional on|Skip report|Failure report|Evidence type|Evidence state"
     nl = split(fixed, labels, "|")
+    # Records, as in close_req.
+    rec("requirement", "Scheduled verification", schedname, "", trim(schedrest))
+    for (i = 1; i <= snsub; i++) {
+        if (i <= nl && tolower(ssublab[i]) == tolower(labels[i])) {
+            rec("value", "Scheduled verification", schedname, labels[i], ssubval[i])
+            if (labels[i] == "Evidence type" || labels[i] == "Evidence state")
+                rec("word", "Scheduled verification", schedname, labels[i], token(ssubval[i]))
+        } else {
+            rec("note", "Scheduled verification", schedname, "", ssubraw[i])
+        }
+    }
     # The three labels a scheduled run never carries are refused by name,
     # wherever they sit, then left out of the positional comparison so each
     # reads as one problem, not two.
@@ -333,13 +458,14 @@ fence { if (sect != "") content[sect] = 1; next }
     next
 }
 /^## / {
-    close_req(); close_pkey(); close_sched()
+    close_req(); close_pkey(); close_sched(); close_sect()
     sect = trim(substr($0, 4)); nh2++; h2[nh2] = sect
-    indos = 0
+    indos = 0; ansopen = 0
     next
 }
 /^### / {
     close_req(); close_pkey(); close_sched()
+    ansopen = 0
     h = trim(substr($0, 5))
     if (sect == "Landing requirements") {
         if (indos) f(7, "`### " h "` follows `### Docs-only surface`; the docs-only surface is the last heading in `## Landing requirements`")
@@ -385,34 +511,40 @@ is_stage(sect) {
         if ($0 !~ /^[ \t]*$/) dostext = dostext " " tolower($0)
         next
     }
-    if ($0 ~ /^[ \t]*$/) next
+    if ($0 ~ /^[ \t]*$/) { ansopen = 0; next }
     content[sect] = 1
     if ($0 ~ /^- \*\*/) {
         close_req()
+        ansopen = 0
         inreq = 1; reqsect = sect; nsub = 0
         reqname = substr($0, 5); p = index(reqname, "**")
-        if (p > 0) reqname = substr(reqname, 1, p - 1)
+        reqrest = ""; reqclosed = (p > 0)
+        if (p > 0) { reqrest = substr(reqname, p + 2); reqname = substr(reqname, 1, p - 1) }
         if (!(sect in first)) first[sect] = $0
         next
     }
     if (inreq && $0 ~ /^  - /) {
         close_sub()
         nsub++
-        line = substr($0, 5); p = index(line, ":")
+        line = substr($0, 5); p = index(line, ":"); subraw[nsub] = line
         if (p == 0) { sublab[nsub] = ""; subval[nsub] = line }
         else { sublab[nsub] = trim(substr(line, 1, p - 1)); subval[nsub] = substr(line, p + 1) }
         next
     }
     if (inreq && $0 ~ /^[ \t]/) {
-        if (nsub > 0) subval[nsub] = subval[nsub] " " trim($0)
+        if (nsub > 0) { subval[nsub] = subval[nsub] " " trim($0); subraw[nsub] = subraw[nsub] " " trim($0) }
+        else if (reqclosed) reqrest = reqrest " " trim($0)
         next
     }
     close_req()
+    # The first paragraph of a stage with no requirement is its answer.
+    if (ansopen) ans[sect] = ans[sect] " " trim($0)
+    else if (!(sect in first)) { ans[sect] = trim($0); ansopen = 1 }
     if (!(sect in first)) first[sect] = trim($0)
     next
 }
 sect == "Known gaps" {
-    if ($0 ~ /^[ \t]*$/) next
+    if ($0 ~ /^[ \t]*$/) { ansopen = 0; next }
     if (!gap_kind) {
         if ($0 ~ /^-([ \t]|$)/) gap_kind = "list"
         else {
@@ -424,42 +556,53 @@ sect == "Known gaps" {
     }
     if (gap_kind == "list") {
         if ($0 ~ /^-([ \t]|$)/) {
-            ngaps++
+            ngaps++; gaptext[ngaps] = trim(substr($0, 2))
             if (trim(substr($0, 2)) == "") f(9, "`## Known gaps` holds a bare `-` bullet that names no gap")
         } else if ($0 !~ /^[ \t]/) {
             f(9, "`## Known gaps` is a bullet list, but `" trim($0) "` is neither a bullet nor its indented continuation")
+        } else if (ngaps > 0) {
+            gaptext[ngaps] = gaptext[ngaps] " " trim($0)
         }
+    } else if (!gapans_set) {
+        gapans = trim($0); gapans_set = 1; ansopen = 1
+    } else if (ansopen) {
+        gapans = gapans " " trim($0)
     }
     next
 }
 sect == "Scheduled verification" {
-    if ($0 ~ /^[ \t]*$/) next
+    if ($0 ~ /^[ \t]*$/) { ansopen = 0; next }
     if ($0 ~ /^- \*\*/) {
         close_sched()
+        ansopen = 0
         insched = 1; snsub = 0
         schedname = substr($0, 5); p = index(schedname, "**")
-        if (p > 0) schedname = substr(schedname, 1, p - 1)
+        schedrest = ""; schedclosed = (p > 0)
+        if (p > 0) { schedrest = substr(schedname, p + 2); schedname = substr(schedname, 1, p - 1) }
         if (!sched_opened) { sched_first = $0; sched_opened = 1 }
         next
     }
     if (insched && $0 ~ /^  - /) {
         close_ssub()
         snsub++
-        line = substr($0, 5); p = index(line, ":")
+        line = substr($0, 5); p = index(line, ":"); ssubraw[snsub] = line
         if (p == 0) { ssublab[snsub] = ""; ssubval[snsub] = line }
         else { ssublab[snsub] = trim(substr(line, 1, p - 1)); ssubval[snsub] = substr(line, p + 1) }
         next
     }
     if (insched && $0 ~ /^[ \t]/) {
-        if (snsub > 0) ssubval[snsub] = ssubval[snsub] " " trim($0)
+        if (snsub > 0) { ssubval[snsub] = ssubval[snsub] " " trim($0); ssubraw[snsub] = ssubraw[snsub] " " trim($0) }
+        else if (schedclosed) schedrest = schedrest " " trim($0)
         next
     }
     close_sched()
+    if (ansopen) schedans = schedans " " trim($0)
+    else if (!sched_opened) { schedans = trim($0); ansopen = 1 }
     if (!sched_opened) { sched_first = trim($0); sched_opened = 1 }
     next
 }
 END {
-    close_req(); close_pkey(); close_sched()
+    close_req(); close_pkey(); close_sched(); close_sect()
 
     # --- 1: heading and scope statement
     if (h1 == 0) f(1, "no level-one heading")
@@ -545,6 +688,20 @@ END {
         sf = val["Strengthened for"]
         if (sf != "" && token(sf) != "none" && !strengthened_seen)
             f(3, "`## Repository profile` Strengthened for `" sf "` names a risk, but no requirement in sections 2-5 is marked as strengthened")
+
+        # Records: every key as written, in schema order and spelling, each
+        # validated value followed by the word the checks above accepted.
+        rtw = tolower(trim(rt)); sub(/^pull request.*/, "pull request", rtw); sub(/^authorized direct push.*/, "authorized direct push", rtw)
+        for (j = 1; j <= nkeys; j++) {
+            if (!(keys[j] in val)) continue
+            prec[++nprec] = "V\tprofile\tRepository profile\t-\t" esc(keys[j]) "\t" esc(val[keys[j]])
+            w = ""
+            if (keys[j] == "Profile") w = pt
+            else if (keys[j] == "Default landing route") w = rtw
+            else if (keys[j] == "Landing enforcement") w = let_
+            else continue
+            prec[++nprec] = "V\tword\tRepository profile\t-\t" esc(keys[j]) "\t" esc(w)
+        }
     }
     o(3, "seven profile keys, in order, with values from the schema vocabulary")
 
@@ -648,6 +805,10 @@ END {
     }
 
     for (c in summary) print "O\t" c "\t" summary[c]
+
+    if (nsv == 0) rec("absent", "Scheduled verification", "", "", "")
+    for (i = 1; i <= nprec; i++) print prec[i]
+    for (i = 1; i <= nrec; i++) print recs[i]
 }
 function sect_present(s,   j) {
     for (j = 1; j <= nh2; j++) if (h2[j] == s) return 1

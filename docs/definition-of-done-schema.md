@@ -288,7 +288,65 @@ declare. `Tools/check-definition-of-done.sh` implements that reading: it
 reports an older page as transitional, never as conformant, and its
 `--conformant` flag rejects one. The transitional reading is removed when
 adoption is complete, not kept as a permanent allowlist; the plan that drives
-adoption owns the removal.
+adoption owns the removal. Its `--records` option reports a transitional
+page by its outcome alone, with no values.
+
+## Records
+
+`Tools/check-definition-of-done.sh <repo-root> --records FILE` also writes
+what the page declares to `FILE`, read by the same parse that produces the
+clause verdicts, so a consumer quotes those values without reading the page a
+second time. Stdout and the exit status are the same with and without the
+option. Any existing `FILE` is removed as soon as the arguments are read, and
+a relative `FILE` resolves against the caller's directory.
+
+Each line is one record of five tab-separated fields: kind, section, name,
+label, value. Backslash, tab, and line break inside a field are written `\\`,
+`\t`, and `\n`. A field with nothing to say holds `-` and is never empty; a
+field whose text is exactly `-` is written `\-`.
+
+Every run that reaches a verdict writes two header records first:
+
+| Kind | Section | Name | Label | Value |
+|---|---|---|---|---|
+| `format` | `-` | `-` | `-` | `1`, the version of this record form |
+| `outcome` | `-` | `-` | `-` | `conformant`, `incomplete`, `transitional`, `failing`, or `missing` |
+
+`failing` means a clause failed, including an older-shape page that fails its
+own bar; `missing` means the page does not exist. Value records follow only
+for `conformant` and `incomplete`, in page order — the profile, the four
+stages, known gaps, scheduled verification:
+
+| Kind | Section | Name | Label | Value |
+|---|---|---|---|---|
+| `profile` | `Repository profile` | `-` | the key | the value as written |
+| `word` | the section | the requirement or entry, or `-` for a profile key | the key or label | the validated word |
+| `answer` | the section | `-` | `-` | the section's whole `None —` or `Not applicable —` answer |
+| `requirement` | the section | the requirement or entry name | `-` | the text after the bold name, or `-` |
+| `value` | the section | the requirement or entry name | the label | the value as written |
+| `note` | the section | the requirement or entry name | `-` | a further sub-line, whole |
+| `gap` | `Known gaps` | `-` | `-` | one bullet as written |
+| `absent` | `Scheduled verification` | `-` | `-` | `-` |
+
+- **As written** means as the checker reads it: HTML comments stripped, the
+  text trimmed, and wrapped lines joined by one space. Free prose is otherwise
+  passed through unchanged, never summarized.
+- **Keys and labels** use this schema's spelling, whatever the page's case.
+- **A `word` record** follows the value it validates and repeats its key or
+  label. It is present for `Profile` (one of the four profiles, with any link
+  unwrapped), `Default landing route` (`pull request` or
+  `authorized direct push`), `Landing enforcement`, and each requirement's or
+  scheduled entry's `Evidence type`, `Enforcement`, and `Evidence state`.
+  Every other value, `Strengthened for` included, is carried as written only.
+- **A `requirement` record** opens each requirement or scheduled entry, and
+  every record up to the next one belongs to it. Names can repeat, so position,
+  not the name, groups them.
+- **An `answer` record** holds a section's first paragraph; a stage with
+  requirements has none.
+- **A `note`** is a sub-line after the fixed ones. It is not split at a
+  colon, so a note such as `Runs at 10:00` keeps its whole text.
+- **`absent`** says the page has no `## Scheduled verification` section; a
+  section answered `None —` gives an `answer` record instead.
 
 ## See also
 
