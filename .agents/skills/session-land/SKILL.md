@@ -24,8 +24,9 @@ fatigue signals in one session**:
 
 Each signal is innocent alone. The combination, and its direction over the session, are
 the signal. Offer **at most once per session**, action-framed — "this is getting
-complicated — want me to land it so tomorrow starts fresh?" — **never** naming or
-diagnosing the person's state, and a no ends it for the session.
+complicated — want me to commit and record where things stand so tomorrow starts
+fresh?" — **never** naming or diagnosing the person's state, and a no ends it for the
+session.
 
 ## This is not `session-end`
 
