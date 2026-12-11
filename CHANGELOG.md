@@ -3,6 +3,10 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **Task finalization commits automatically.** After readiness passes,
+  `task-finalize` commits the finalized brief and related files locally. Cloud
+  launches invoke the same skill and pause for the owner when decisions arise.
+
 - **The definition-of-done checker can report what a page declares.**
   `Tools/check-definition-of-done.sh <repo-root> --records FILE` writes the
   profile keys, every stage's requirements or answer, the known gaps, and

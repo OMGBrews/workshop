@@ -1,6 +1,6 @@
 ---
 name: task-finalize-cloud
-description: Send every task in one bucket of docs/work/tasks/ (now/ unless another bucket is named) to the cloud for finalization, one Claude Code on the web session per task, each running task-finalize on its brief and stopping at the orientation card for the owner to answer its open questions there. Reads the briefs from the default branch, skips tasks already being implemented or with a session or pull request already at work, prints the plan before anything launches, creates the sessions in the environment docs/work/claude-code-web.md declares, verifies each one, and reports its link. Supports harness=codex for manual ChatGPT prompts, a dry run and a slug filter; never finalizes, edits, commits, or pushes itself.
+description: Send every task in one bucket of docs/work/tasks/ (now/ unless another bucket is named) to the cloud for finalization, one Claude Code on the web session per task, each running task-finalize on its brief and pausing for the owner when the interview has decisions to settle. Reads the briefs from the default branch, skips tasks already being implemented or with a session or pull request already at work, prints the plan before anything launches, creates the sessions in the environment docs/work/claude-code-web.md declares, verifies each one, and reports its link. Supports harness=codex for manual ChatGPT prompts, a dry run and a slug filter; never finalizes, edits, commits, or pushes itself.
 compatibility: With harness=codex, prepares manual ChatGPT prompts using docs/work/codex-cloud.md; no Codex CLI or automated task lookup. Default Claude route launches from a Claude Code on the web session through the claude-code-remote MCP server's create_session, get_session, and list_sessions tools, or from a local Claude Code session through claude --cloud under util-linux script, run on the default branch. The in-flight check reads open pull requests with an authenticated gh, or else the GitHub MCP server. With neither launch route the skill stops after the plan and prints each session's prompt for a manual start.
 ---
 
@@ -13,10 +13,7 @@ rather than run here one task at a time. `task-finalize` verifies one brief agai
 the code and settles its open questions with the owner, one per turn; this skill
 fans that out, one task per session, and finalizes nothing itself.
 
-Each session runs `task-finalize` through its verification and orientation card,
-then stops. The owner opens the session at claude.ai/code, answers the questions
-there, and lands the finalized brief from that session with `land`. A landed brief
-sits in `docs/work/tasks/finalized/`, where `task-implement-cloud` picks it up.
+Each session follows `task-finalize`. When an interview is needed, the owner opens the session and answers its questions. After a successful finalization, the owner can land the commit with `land` for `task-implement-cloud` to pick up.
 
 Run it from a Claude Code on the web session or from a local Claude Code session;
 the two launch the sessions by different routes. The launch mechanics, both routes
@@ -115,38 +112,16 @@ Apply cloud dispatch step 5. The record kind is "task", the title is
 `Finalize: <H1>`, the tag is `task-finalize:<slug>`, and the stage block is:
 
 ```text
-Then run the task-finalize skill on this task:
-
 /task-finalize <repository-relative path to the brief>
-
-Follow that skill exactly, through its Phase 3 verification and its
-orientation card, then stop and wait: the owner will open this session to
-answer the open questions, one per turn, as the skill says. Do not answer them
-for the owner, do not take the recommendations on their behalf, and do not skip
-a phase. A Phase 3 stop, because the task is already done or no longer
-applies, is a complete and useful result: report it and stop. At the commit
-offer, the owner decides.
 ```
 
-When step 2 found siblings, the sibling paragraph is:
-
-```text
-These tasks from the same bucket are being finalized at the same time, each in
-its own session: <sibling slugs, and which way each dependency runs>. If a
-decision here would change a sibling's premise, say so on the card and in the
-summary, and leave the sibling's brief to its own session.
-```
+Only for related briefs dispatched together, append one sentence identifying the
+dependency direction, for example: “The concurrent session for `<sibling>` is
+finalizing a brief that depends on this one.”
 
 ## Step 6 — Verify, then report
 
-Apply cloud dispatch steps 6 and 7. The report's "what happens next" says each
-session stops at its orientation card; that after `task-finalize`'s commit the
-owner lands the brief from that session with `land`; and that a landed brief moves
-to `finalized/`, ready for `task-implement-cloud`. From a local session it also says
-that a session cannot report a failed turn back to it, that checking on one is its
-link at claude.ai/code or `get_run_log` on its session ID, and that archiving a
-session at claude.ai/code before the interview loses no commit, because
-`task-finalize` commits only after it.
+Apply cloud dispatch steps 6 and 7. The report's "what happens next" says how to open an interview if the session needs input, and how to land a finalized commit with `land`. For a local launch, include the session link and explain that failures must be checked there or with `get_run_log` on the session ID.
 
 ## See also
 
