@@ -29,7 +29,7 @@ below.
 | Default bucket | `docs/work/problems/now/` | `docs/work/tasks/now/` | `docs/work/tasks/finalized/` |
 | Session title | `Plan: <H1>` | `Finalize: <H1>` | `Implement: <H1>`, or `Implement (cloud part): <H1>` |
 | Session tag | `problem-plan:<slug>` | `task-finalize:<slug>` | `task-implement:<slug>` |
-| Each session stops at | the orientation card | the orientation card | the close-out question, or the resume point of a cloud part |
+| Each session stops at | the orientation card | the orientation card when the interview has decisions, otherwise the finalization result | the close-out question, or the resume point of a cloud part |
 
 The tag is how a later run finds a session already at work on a record, so it is
 exact: the stage skill's name, a colon, and the record's filename without `.md`. A
@@ -129,7 +129,7 @@ command prefix, the calling skill's stage block and its sibling paragraph. In a
 stage block replace `<capability declaration>` with `docs/work/codex-cloud.md`.
 Replace slash-skill invocation examples with an instruction to read and follow
 `.agents/skills/<stage skill>/SKILL.md` if the target has no slash invocation.
-Do not weaken the orientation or close-out stop.
+Preserve the selected skill’s stopping conditions.
 
 ```text
 <title>
@@ -156,7 +156,7 @@ automatic execution. A report-only bootstrap exit 0 is not readiness evidence.
 <stage block>
 <sibling paragraph, if any>
 
-Follow AGENTS.md and the selected stage skill. Planning/finalization stop at the
+Follow AGENTS.md and the selected stage skill. Planning stops at the
 orientation card. Implementation stops for owner close-out confirmation; a cloud
 part stops at its resume point. Landing uses the land skill under this repository's cloud
 policy, including its merge authorization and monitoring requirements. Prompt

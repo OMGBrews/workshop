@@ -1,6 +1,6 @@
 ---
 name: task-finalize
-description: Verify the given task against HEAD, orient the user before anything is asked of them, resolve its open questions interactively, write the recommended solution, and validate readiness. Requires a task name or path — it never picks a task itself.
+description: Verify the given task against HEAD, orient the user before anything is asked of them, resolve its open questions interactively, write the recommended solution, and commit the finalized brief after readiness passes. Requires a task name or path — it never picks a task itself.
 ---
 
 # Finalize Task
@@ -15,12 +15,7 @@ Prepare a task for execution by a later session: verify the task's claims agains
 
 - **Tasks root**: `docs/work/tasks/` — written as `<tasks>/` below. If none exists, print "No tasks directory found — invoke the `task-create` skill to scaffold one." and stop.
 
-Finalization's deliverable is a task verified, decided, stamped, and moved into `<tasks>/finalized/`. The move happens only after the readiness check passes. This skill edits and stages files, ends with a commit offer, and **never pushes** — synchronizing git with the remote is the user's, outside this skill. The run's classification decides the offer's shape:
-
-- **Self-contained run** — everything *this run* put in the diff was already shown to and confirmed by the user through the Phase 5 discussion — each decision restated as a `**Recording:**` line before the next question opened — or is machine-derived (the `finalized-at:` stamp). Phase 9 offers the commit directly, disclosing any pre-run edits of the user's own (Phase 1 snapshots them).
-- **Authored-content run** — the skill also created or substantially wrote content the user didn't see verbatim: follow-up task files spun off from a decision (Phase 5b), a drift-corrected `## Context` or `## Scope` (Phase 3), a brief defect fixed on the solution review's evidence (Phase 4a), a `## Recommended solution` (Phase 7), an `**In brief**:` paragraph (Phase 8), multi-paragraph prose. Phase 9 still offers the commit, but points the user at the staged diff for an IDE review first — the authored content is never pasted into the conversation.
-
-Phases 3, 4a, 5b, 7, and 8 flag the edits that make a run authored-content as they happen; Phase 9 confirms the classification from the staged diff rather than from memory.
+Invoking this skill authorizes one local commit for a completed finalization. After readiness passes and the brief is in `<tasks>/finalized/`, commit the finalization changes and report the hash. Publishing is outside this skill.
 
 ---
 
@@ -30,7 +25,7 @@ Phases 3, 4a, 5b, 7, and 8 flag the edits that make a run authored-content as th
 
 One match → use it, printing the resolved path before continuing. Anything else — no argument, no match, or several — stop and say which it was.
 
-Then snapshot the file's pre-run state: `git status --porcelain -- <task-file>`, plus `git diff HEAD -- <task-file>` when it reports modifications — diff against `HEAD`, not the index, so pre-run edits the user already staged are captured too. (Untracked is its own case: the whole document is pre-run content, but git records no pre-image for it, so Phase 9 classifies that start by its own rule.) This run's edits will land on top, and no after-the-fact diff can separate the two, so this snapshot is the only record of what the user brought to the run. It decides nothing here; Phase 9 reads it — to keep the user's pre-run hunks from reclassifying the run, and to disclose them in the commit offer.
+Snapshot the brief’s pre-run state with `git status --porcelain -- <task-file>`. For an existing tracked brief, inspect `git diff HEAD -- <task-file>` to capture both staged and unstaged edits. Record whether the brief is new to HEAD. Phase 9 reports pre-run content included in the commit.
 
 ---
 
@@ -85,7 +80,6 @@ Then act on what you found:
 - **Rewrite `## Context` / `## Scope` so they are true at HEAD.** Say what changed and name the commits that changed it — the implementer should inherit the corrected history, not rediscover it. Prefer **durable anchors** — a symbol name plus a short greppable quote (`` `run_tools`'s `if isinstance(result, Exception)` branch ``) — over bare line numbers, which rot fastest; keep line numbers only as a secondary convenience.
 - **If verification answers or moots an open question, don't silently drop the question.** Carry the evidence into the Phase 4a prep and let the user confirm the evidence-based resolution in Phase 5 — the answer changed because the ground changed, and the user should see that.
 - **Re-check `effort:` and `priority:`** against the corrected picture. If verification resized the task (machinery already landed; the problem grew), propose the change alongside the Phase 5 questions.
-- Any rewrite in this phase makes the run **authored-content** (Phase 9) — the user will review it before commit.
 
 ---
 
@@ -104,7 +98,7 @@ interview asks them to decide things, and a decision made without footing is a
 coin flip recorded as a decision — so before any question is asked, this phase
 builds the footing. Until 4b, nothing here is shown to the user, and the task
 file is edited in exactly one case: a brief defect adopted from the review's
-evidence (4a), which makes the run **authored-content** (Phase 9).
+evidence (4a).
 
 ### 4a — Sketch the solution, red-team it, then prepare the interview (internal)
 
@@ -139,14 +133,12 @@ A finding without code evidence dies. Sort each survivor by what it is:
   held for the `## Recommended solution`, which already owes the implementer
   its wrinkles (Phase 7).
 - **A defect in the brief** — a wrong path, a stale claim Phase 3 missed —
-  is fixed in the document now; the fix makes the run **authored-content**
-  (Phase 9).
+  is fixed in the document now.
 - Everything else is discarded, unrecorded.
 
 The fork bar is deliberately high: every question the review adds spends the
 scarcest resource this skill manages, the user's attention. When in doubt,
-downgrade to wrinkle — the user reviews Phase 7's section in the staged diff
-at their own pace, where a question would have cost a decision on the spot.
+record the design wrinkle in Phase 7.
 
 Then work every agenda item — the open questions, Phases 2–3's proposals,
 and the review's surviving questions — to a presentable state *before*
@@ -184,9 +176,8 @@ arrive pre-argued.
 
 ### 4b — Orient the user
 
-Present one orientation, then stop and let the user set the pace. This is the
-“orientation card” stopping point named by `task-finalize-cloud`; the name does
-not impose a card layout or length limit. Assume the user remembers neither
+Present one orientation, then stop and let the user set the pace. The
+“orientation card” can use whatever layout and length the task warrants. Assume the user remembers neither
 the task nor the subsystem. Use established understanding from this conversation
 to avoid repetition, never the apparent recency of the task file.
 
@@ -305,8 +296,7 @@ the next question:
 > **Recording:** <the decision, in one or two sentences>
 
 That line is the decision record — Phase 6 copies its text into `## Decisions`
-verbatim, which is what lets a run stay **self-contained** (Phase 9):
-everything in the Decisions diff was shown to the user in the conversation.
+verbatim.
 Decisions is read by a later session that does not have this conversation, so
 the line states the decision itself — never a pointer like "as recommended" or
 "per the above". If the user corrects a Recording line, re-issue it corrected,
@@ -328,18 +318,14 @@ Special cases:
   resolves it. The task will fail readiness on it (Phase 8) — that's
   intentional. A deferred question the *review* raised (4a) was never in the
   section — Phase 6 adds it there, worded exactly as the conversation asked
-  it, so the same rule can hold; text shown verbatim in the discussion keeps
-  the run self-contained (Phase 9).
+  it.
 - A decision spins off work that doesn't belong in this brief → create the
   follow-up as its own task file from the `task-create` skill's template,
-  naming the new file in the question's **Recording:** line; the new file
-  makes the run **authored-content** (Phase 9).
+  naming the new file in the question's **Recording:** line.
 
 ---
 
 ## Phase 6 — Record the resolutions
-
-Every edit in this phase is pre-approved by construction: its content was either confirmed verbatim in the Phase 5 discussion — a **Recording:** line — or is machine-derived from Phase 3. This phase on its own never makes a run authored-content.
 
 Edit the task file:
 
@@ -380,15 +366,13 @@ Drafting is where unmade decisions surface. If writing the section exposes a for
 
 For a `medium`/`large` task, one more subagent runs after this phase — even when the section itself was skipped as padding, because its subject is the whole brief: a **cold read**. Hand an `Explore` subagent the task file path and *nothing else* — not the sketch, not this conversation — because this session can no longer judge whether the brief stands alone: having run the interview, it fills every gap in the text from conversation memory without noticing. The subagent reads the brief with the repo at hand — exactly the implementer's situation at pickup — and reports each place it would have to guess between materially different deliverables, under 4a's two clauses (file-and-line evidence; empty findings are success). Adjudicate by 4a's rules: a genuine fork returns to Phase 5 as one question; a gap the design can settle sharpens this section; the rest is discarded. Phase 9 reports the outcome either way.
 
-Writing or updating this section makes the run **authored-content** (Phase 9): the commit offer will direct the user to review it in the staged diff before accepting.
-
 ---
 
 ## Phase 8 — Validate readiness
 
 Run the same bundled checker from Phase 2 after the brief is complete, and read all of its output plus its exit code. Its eight numbered records are the readiness verdict; do not reproduce or re-judge them in this skill. Exit 0 means every blocking rule passed, exit 1 means the printed `FAIL` records name what remains, and exit 2 is a usage or repository-context error to fix before reporting readiness.
 
-One check warrants an interaction of its own: **no `**In brief**:` paragraph, or it still holds the template comment** — warn, do not fail. In brief serves human triage, not implementation correctness, so a missing one never blocks readiness; tasks predating the field are expected to lack it. Offer to write one (a yes/no capture — use the popup); if the user accepts, authoring it makes this an **authored-content** run (Phase 9).
+One check warrants an interaction of its own: a missing `**In brief**:` paragraph or one that still holds the template comment — warn, do not fail. In brief serves human triage, not implementation correctness, so a missing one never blocks readiness; tasks predating the field are expected to lack it. Offer to write one (a yes/no capture — use the popup). If accepted, write it and rerun the checker against the completed brief.
 
 ### Move the passing brief
 
@@ -397,8 +381,7 @@ already there stays in place. If the directory does not exist in an older task
 tree, create it with a short `README.md` saying that briefs there passed
 `task-finalize`, are ready for supervised implementation, and are defined by
 `.agents/skills/task-create/bucket-definitions.md`; this keeps the directory
-tracked after it empties. The README is machine-derived scaffolding, not authored
-content. Support both tracked and untracked source files without losing staged content:
+tracked after it empties. Support both tracked and untracked source files without losing staged content:
 
 ```bash
 mkdir -p <tasks>/finalized
@@ -406,65 +389,22 @@ git add <source-task-file>
 git mv <source-task-file> <tasks>/finalized/<task-name>.md
 ```
 
-Update `task_file` to the destination and retain the source path for Phase 9's
-staging, diff attribution, and path-scoped commit. The rename is machine-derived
-from the successful readiness verdict and therefore does not make the run
-authored-content. If readiness exits 1 or 2, do not move the brief.
+Update `task_file` to the destination. Retain the source path when the move removed a file present in HEAD. If readiness fails, leave the brief in place and report the outstanding items without committing.
 
 ---
 
-## Phase 9 — Summary and commit
+## Phase 9 — Commit and report
 
-First, look at what is already staged: `git diff --staged --name-only`. Anything there this run never touched is the user's parked work — leave it staged, exclude it from the attribution below, and name it in the commit offer (the commit's pathspec keeps it out). Then stage everything this run touched, including both sides of the task move and any files the run created. Then classify the run as **self-contained** or **authored-content** from the staged diff (`git diff --staged`), not from memory — attribute every hunk in the run's own files:
+After readiness passes, stage the finalized brief and each file this run created, including follow-up tasks and any new bucket README. Build an explicit list of those paths, adding the old brief path only if the move removed it from HEAD. A new brief has only a destination in the commit.
 
-- Hunks the Phase 1 snapshot already showed are the user's own pre-run edits: they don't reclassify the run, and the commit offer discloses them.
-- A hunk that traces to a Phase 6 step — a `## Decisions` bullet carrying a **Recording:** line's text, a per-question `## Open questions` removal, a confirmed contract or frontmatter adjustment, the `finalized-at:` stamp — keeps the run **self-contained**. Multi-paragraph answers the user typed are still self-contained: they're the user's own words, shown in the conversation.
-- The Phase 8 rename into `finalized/` is machine-derived and keeps the run self-contained.
-- Any new file, and any hunk you cannot attribute — a drift-corrected `## Context` or `## Scope` (Phase 3), a brief defect fixed on the solution review's evidence (Phase 4a), a `## Recommended solution` (Phase 7), an `**In brief**:` paragraph (Phase 8's offer), spun-off follow-up task files — makes the run **authored-content**. A Decisions bullet that paraphrases instead of quoting its Recording line counts too: the guarantee is *shown verbatim*, and the diff is where that claim gets checked.
-- A task file that started untracked is classified by its own rule, not hunk attribution: the staged diff shows one new file mixing the user's pre-run content with this run's edits, and Phase 1 recorded no pre-image to attribute against. That run is **authored-content** — the review surface is the whole document, which is exactly what the commit adds.
+Inspect `git diff --cached -- <paths>`. If the scoped diff is empty, report that the brief is already finalized with no changes to commit. Otherwise run `git commit --only -m "docs(tasks): finalize <task-name>" -- <paths>` immediately. This leaves unrelated staged files in the index. Read the exit status and obtain the commit hash after success. If the commit fails, report the failure and the staged state.
 
-Then print a final block with:
+Report:
 
-- The task's destination path in `finalized/` (and its source bucket when a move occurred).
+- The commit outcome, the brief’s current path and its source bucket if moved, and any files created. Summarize any pre-run brief edits included, or say the commit added the whole brief if it was new to HEAD.
 - The Phase 3 verification result: what had drifted and was corrected (with the commits responsible), or "no drift found". Name both the inspected commit and recorded `finalized-at` baseline, disclose limited durability when selected, and carry any Phase 3 caveat (the tree held uncommitted scoped changes at verification time).
 - Number of open questions resolved.
 - Whether any were deferred (and which).
 - Whether a `## Recommended solution` was written or updated.
 - The solution review's outcome, per pass (4a's refutation and blast radius, Phase 7's cold read): skipped for `small` effort, or what each raised and where it landed — interview question, design wrinkle, brief fix, or discarded. A pass that raised nothing is reported as "ran clean": that is a result, not an omission.
 - Readiness: the bundled checker's `PASS` / `FAIL` / `WARN` records and exit code, plus the In-brief outcome (Phase 8).
-- The run classification (self-contained vs authored-content).
-
-Pick the commit message from the first row that applies:
-
-| Run | Message |
-|-----|---------|
-| Task file started untracked | `docs(tasks): add <task-name> (finalized)` — and say in the offer that the commit adds the whole document, not just this run's edits |
-| Authored content | `docs(tasks): finalize <task-name>` |
-| Resolved questions, nothing authored | `docs(tasks): resolve open questions on <task-name>` |
-| Stamp-only (no questions, nothing authored — a pure re-verification) | `docs(tasks): re-verify <task-name> at HEAD` |
-
-Then make the commit offer. Its shape depends on the classification:
-
-**Self-contained run** — every staged change in the run's own files was either confirmed through the Phase 5 discussion or is the user's own pre-run edit. When the Phase 1 snapshot was dirty, put a short summary of the pre-run diff in the offer (diffstat plus a one-line gist), so the Yes is informed rather than assumed. Ask (a yes/no capture — exactly what the popup is for):
-
-- **question**: "Commit the staged changes now with message `<chosen message>`?"
-- **header**: "Commit"
-- options:
-  - `Yes — commit now` (Recommended)
-  - `No — leave staged for review`
-
-**Authored-content run** — the staged diff includes content the user never saw, and it is **not pasted into the conversation**: the IDE's diff view is the better reading surface. Name what was authored (files and sections), point at the staged diff, and ask:
-
-- **question**: "This run authored <named files/sections> beyond the confirmed discussion — review the staged diff in your IDE, then commit with message `<chosen message>`?"
-- **header**: "Commit"
-- options:
-  - `Yes — reviewed, commit now`
-  - `No — leave staged for review`
-
-  Neither option is marked recommended here: the right answer depends on a review this conversation cannot see.
-
-If the user picks Yes, run `git commit -m "<chosen message>" -- <source-task-file> <finalized-task-file> <files this run created>` (omit the source when no move occurred) — the pathspec scopes the commit to the run's files, so the user's parked staged work stays staged and uncommitted — and report the resulting commit hash. If No, print:
-
-> Left staged. Review the staged changes (`git status`, `git diff --staged`, or your IDE) and commit when satisfied.
-
-Either way the run ends there: this skill never pushes, and never offers to — synchronizing git with the remote is the user's call, made outside this skill.
