@@ -44,15 +44,16 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
 from fcntl import LOCK_EX, LOCK_UN, flock
 from pathlib import Path
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import TypedDict
 
-from . import git_utils
+from . import git_utils, orphans
 from .config import SELF_REPOSITORY
 from .db import cache_dir
 
@@ -192,6 +193,10 @@ def load_into_db(
     conn: sqlite3.Connection,
     records_dir: Path | None = None,
     repositories: Iterable[str] = (SELF_REPOSITORY,),
+    *,
+    roots: Mapping[str, Path] | None = None,
+    subject_paths: Collection[str] = (),
+    views: dict[str, orphans.RepositoryView] | None = None,
 ) -> None:
     """Replace the DB's ``audits`` and ``audit_type_state`` rows for
     ``repositories`` with the JSON-resident records.
@@ -204,26 +209,51 @@ def load_into_db(
     Only the named repositories are reloaded, so a command scoped to one
     repository neither needs nor disturbs another's (possibly unrefreshed)
     rows.
+
+    A record whose key is not in ``paths`` is classified (see
+    :mod:`audit_tracker.orphans`) against the Git tree at ``roots[name]``;
+    the control repository defaults to the process's own root, and its
+    declared subject roots (``subject_paths``) count as tracked. A mis-keyed
+    record is loaded under the path it names. Pass ``views`` to keep each
+    repository's :class:`~audit_tracker.orphans.RepositoryView` for a later
+    ``done`` in the same command, so Git is listed once.
     """
     base = records_dir or default_records_dir()
     base.mkdir(parents=True, exist_ok=True)
 
     with conn:
         for repository in repositories:
-            _load_repository(conn, base, repository)
+            root = (roots or {}).get(repository)
+            if root is None and repository == SELF_REPOSITORY:
+                root = git_utils.repo_root()
+            containers = tuple(subject_paths) if repository == SELF_REPOSITORY else ()
+            view = _load_repository(conn, base, repository, root, containers)
+            if views is not None and view is not None:
+                views[repository] = view
 
 
-def _load_repository(conn: sqlite3.Connection, base: Path, repository: str) -> None:
+def _preview(paths: list[str]) -> str:
+    return ", ".join(paths[:3]) + (", ..." if len(paths) > 3 else "")
+
+
+def _load_repository(
+    conn: sqlite3.Connection,
+    base: Path,
+    repository: str,
+    root: Path | None = None,
+    containers: tuple[str, ...] = (),
+) -> orphans.RepositoryView | None:
     conn.execute("DELETE FROM audits WHERE repository = ?", (repository,))
     conn.execute("DELETE FROM audit_type_state WHERE repository = ?", (repository,))
     folder = base if repository == SELF_REPOSITORY else base / repository
     if not folder.is_dir():
-        return
-    known_paths = {
+        return None
+    known_paths = frozenset(
         row[0]
         for row in conn.execute("SELECT path FROM paths WHERE repository = ?", (repository,))
-    }
+    )
     label = "" if repository == SELF_REPOSITORY else f"{repository}/"
+    view = orphans.RepositoryView(root, known_paths, containers)
     for json_path in sorted(folder.glob("*.json")):
         # Leading-underscore files hold tracker meta state, not
         # audit-type records — skip them (same rule as the YAML days,
@@ -231,36 +261,84 @@ def _load_repository(conn: sqlite3.Connection, base: Path, repository: str) -> N
         if json_path.name.startswith("_"):
             continue
         audit_type = json_path.stem
+        where = f"{label}{json_path.name}"
         data = _read_records_file(json_path)
         audits = data.get("audits") or {}
-        rows: list[tuple[str, str, str, str | None, str | None, str | None, str | None]] = []
-        orphans: list[str] = []
-        for path, entry in audits.items():
-            # Records can outlive a path that has been deleted from git
-            # (refresh prunes paths but not records). Skip orphans so
-            # the audits FK doesn't blow up; the JSON entry stays put
-            # until a human removes it.
-            if path not in known_paths:
-                orphans.append(path)
-                continue
-            rows.append(
-                (
-                    repository,
-                    path,
-                    audit_type,
-                    entry.get("last_audited_at"),
-                    entry.get("last_audit_commit"),
-                    entry.get("content_fingerprint"),
-                    entry.get("notes"),
+        loaded: dict[str, _AuditEntry] = {
+            path: entry for path, entry in audits.items() if path in known_paths
+        }
+        # Records can outlive their path (refresh prunes paths, never
+        # records). Classify the rest rather than blow up the audits FK:
+        # a mis-key counts under the path it names; everything else is
+        # skipped with a warning, and orphans are swept by `done`.
+        verdict = orphans.classify(audits, view)
+        claims: dict[str, list[str]] = {}
+        for key, spellings in verdict.miskeys.items():
+            if len(spellings) > 1:
+                print(
+                    f"audit_tracker: mis-keyed record in {where}: {key!r} matches "
+                    + ", ".join(repr(s) for s in spellings)
+                    + "; not counted until its key is fixed by hand",
+                    file=sys.stderr,
                 )
+                continue
+            claims.setdefault(spellings[0], []).append(key)
+        for correct, keys in sorted(claims.items()):
+            named = " and ".join(repr(key) for key in keys)
+            if correct in loaded:
+                print(
+                    f"audit_tracker: mis-keyed record in {where}: {named} should be "
+                    f"{correct!r}, which already has a record; ignored until "
+                    "removed or fixed by hand",
+                    file=sys.stderr,
+                )
+                continue
+            # Several spellings of one path: the latest review counts.
+            chosen = max(keys, key=lambda key: (audits[key].get("last_audited_at") or "", key))
+            loaded[correct] = audits[chosen]
+            counted = (
+                f"counted under {correct!r}"
+                if len(keys) == 1
+                else f"the latest review ({chosen!r}) is counted under {correct!r}"
             )
-        if orphans:
-            preview = ", ".join(orphans[:3]) + (", ..." if len(orphans) > 3 else "")
             print(
-                f"audit_tracker: skipping {len(orphans)} orphan record(s) in "
-                f"{label}{json_path.name} (path no longer in git): {preview}",
+                f"audit_tracker: mis-keyed record in {where}: {named} should be "
+                f"{correct!r}; {counted} until fixed by hand",
                 file=sys.stderr,
             )
+        if verdict.still_tracked:
+            print(
+                f"audit_tracker: skipping {len(verdict.still_tracked)} record(s) in {where} "
+                "for paths git still tracks (in HEAD or the index) but this tracker does "
+                "not audit (a symlink, a submodule's path, a declared subject's tree, or "
+                "a deletion not yet committed): "
+                f"{_preview(verdict.still_tracked)}",
+                file=sys.stderr,
+            )
+        if verdict.orphans:
+            reason = (
+                "path not in the tracker's cache"
+                if verdict.unclassified
+                else "path no longer in git; the next `done` for this audit type "
+                "removes it once the default branch has lost it too"
+            )
+            print(
+                f"audit_tracker: skipping {len(verdict.orphans)} orphan record(s) in "
+                f"{where} ({reason}): {_preview(verdict.orphans)}",
+                file=sys.stderr,
+            )
+        rows = [
+            (
+                repository,
+                path,
+                audit_type,
+                entry.get("last_audited_at"),
+                entry.get("last_audit_commit"),
+                entry.get("content_fingerprint"),
+                entry.get("notes"),
+            )
+            for path, entry in sorted(loaded.items())
+        ]
         conn.executemany(
             """
             INSERT INTO audits
@@ -277,6 +355,7 @@ def _load_repository(conn: sqlite3.Connection, base: Path, repository: str) -> N
             "VALUES (?, ?, ?)",
             (repository, audit_type, data.get("pick_counter", 0)),
         )
+    return view
 
 
 def _refresh_state_path(cache: Path | None = None) -> Path:
@@ -390,7 +469,8 @@ def write_record(
     pick_counter: int | None = None,
     records_dir: Path | None = None,
     repository: str = SELF_REPOSITORY,
-) -> None:
+    sweep: Callable[[Iterable[str], str], orphans.SweepResult] | None = None,
+) -> orphans.SweepResult:
     """Upsert one audit record into ``repository``'s per-type JSON file.
 
     ``notes`` is preserved when ``None`` is passed and a prior note
@@ -400,6 +480,11 @@ def write_record(
     ``content_fingerprint`` is omitted when absent so legacy callers can
     still write records without content evidence. Evidence is never carried
     over from a previous review when a new write omits it.
+
+    ``sweep``, when given, is asked which of the file's other records to
+    remove (see :class:`audit_tracker.orphans.Sweeper`); the removals happen
+    in the same locked read-modify-write as the upsert, so ``done`` still
+    makes one write to one file. Returns what the sweep did.
     """
     file_path = records_path(audit_type, records_dir, repository)
     with _records_lock(audit_type, repository):
@@ -421,6 +506,10 @@ def write_record(
                 new_entry["notes"] = prior
         elif notes != "":
             new_entry["notes"] = notes
+        result = sweep(list(audits), path) if sweep is not None else orphans.SweepResult()
+        for removed in result.removed:
+            del audits[removed]
         audits[path] = new_entry
         data["audits"] = audits
         _write_records_file(file_path, data)
+    return result

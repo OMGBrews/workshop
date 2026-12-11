@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import git_utils, queries, records
+from . import git_utils, orphans, queries, records
 from .config import (
     SELF_REPOSITORY,
     Config,
@@ -164,6 +164,20 @@ def _roots(contexts: list[RepositoryContext]) -> dict[str, Path]:
 def _subject_paths(cfg: Config | None) -> list[str]:
     """Control-relative paths of every declared subject."""
     return [] if cfg is None else [repo.path for repo in cfg.repositories.values()]
+
+
+def _load_records(
+    conn: sqlite3.Connection, cfg: Config, contexts: list[RepositoryContext]
+) -> dict[str, orphans.RepositoryView]:
+    views: dict[str, orphans.RepositoryView] = {}
+    records.load_into_db(
+        conn,
+        repositories=[context.name for context in contexts],
+        roots=_roots(contexts),
+        subject_paths=_subject_paths(cfg),
+        views=views,
+    )
+    return views
 
 
 def _cmd_refresh(
@@ -357,6 +371,7 @@ def _cmd_done(
     *,
     cfg: Config | None = None,
     context: RepositoryContext | None = None,
+    view: orphans.RepositoryView | None = None,
 ) -> int:
     try:
         validated = queries.validate_explicit_path(
@@ -368,7 +383,7 @@ def _cmd_done(
         )
         sha = queries.done(
             conn, validated.path, audit_type, commit=commit, note=note, repository=context,
-            subject_paths=_subject_paths(cfg)
+            subject_paths=_subject_paths(cfg), view=view,
         )
     except ValueError as e:
         print(str(e), file=sys.stderr)
@@ -637,12 +652,10 @@ def main(argv: list[str] | None = None) -> int:
                         git_utils.index_fingerprint(context.root),
                         context.name,
                     )
-        # Always reload audit records from the JSON source of truth so
-        # manual edits (or text-merge resolutions) are picked up without
-        # a separate sync step.
-        records.load_into_db(conn, repositories=[context.name for context in contexts])
-
         if args.command == "refresh":
+            # Refresh before loading records: on a cold cache ``paths`` is
+            # empty until refresh fills it, and loading first would report
+            # every record as an orphan.
             result = _cmd_refresh(conn, cfg, contexts)
             for context in contexts:
                 _record_refresh_inputs(
@@ -650,7 +663,13 @@ def main(argv: list[str] | None = None) -> int:
                     git_utils.index_fingerprint(context.root),
                     context.name,
                 )
+            _load_records(conn, cfg, contexts)
             return result
+        # Always reload audit records from the JSON source of truth so
+        # manual edits (or text-merge resolutions) are picked up without
+        # a separate sync step.
+        views = _load_records(conn, cfg, contexts)
+
         if args.command == "list-types":
             return _cmd_list_types(conn, cfg, contexts)
         if args.command == "next":
@@ -680,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.note,
                 cfg=cfg,
                 context=contexts[0],
+                view=views.get(contexts[0].name),
             )
         if args.command == "validate-path":
             return _cmd_validate_path(

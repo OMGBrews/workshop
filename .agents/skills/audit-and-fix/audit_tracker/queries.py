@@ -13,6 +13,7 @@ through the default control root.
 
 import hashlib
 import sqlite3
+import sys
 from collections import defaultdict, deque
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from . import git_utils, records
+from . import git_utils, orphans, records
 from .config import ROOT, SELF_REPOSITORY, PathKind, Repository
 from .repositories import RepositoryContext, control
 
@@ -566,6 +567,7 @@ def done(
     records_dir: Path | None = None,
     repository: RepositoryContext | None = None,
     subject_paths: Collection[str] = (),
+    view: orphans.RepositoryView | None = None,
 ) -> str:
     """Upsert an audit record at the given commit (defaults to current HEAD).
 
@@ -609,7 +611,18 @@ def done(
     # Records are the source of truth; write them first so a crash between
     # writes leaves the cache stale-but-rebuildable rather than the
     # source missing a recorded audit.
-    records.write_record(
+    if view is None:
+        # No view from this command's record load: build one (Git is still
+        # read only if the file holds a record the cache does not know).
+        view = orphans.RepositoryView(
+            context.root,
+            (row[0] for row in conn.execute(
+                "SELECT path FROM paths WHERE repository = ?", (name,)
+            )),
+            tuple(subject_paths) if context.is_self else (),
+        )
+    sweeper = orphans.Sweeper(view)
+    swept = records.write_record(
         audit_type,
         path,
         last_audited_at=now,
@@ -618,7 +631,9 @@ def done(
         notes=note,
         records_dir=records_dir,
         repository=name,
+        sweep=sweeper,
     )
+    _report_sweep(swept, records.records_path(audit_type, records_dir, name), context.root)
     with conn:
         conn.execute(
             """
@@ -634,6 +649,35 @@ def done(
             (name, path, audit_type, now, sha, note, fingerprint),
         )
     return sha
+
+
+def _report_sweep(result: orphans.SweepResult, record_file: Path, root: Path) -> None:
+    """Say on stderr what ``done``'s sweep removed, and what it kept and why."""
+    try:
+        where = record_file.relative_to(git_utils.repo_root()).as_posix()
+    except ValueError:
+        where = record_file.as_posix()
+    for path in result.removed:
+        print(
+            f"audit_tracker: swept orphan record {path!r} from {where} "
+            f"(absent from the checkout and from {result.default_ref})",
+            file=sys.stderr,
+        )
+    if result.kept_on_default:
+        print(
+            f"audit_tracker: kept {len(result.kept_on_default)} orphan record(s) in {where} "
+            f"that {result.default_ref} still tracks; a later `done` sweeps them once "
+            "the deletion reaches it: " + ", ".join(result.kept_on_default),
+            file=sys.stderr,
+        )
+    if result.kept_undetermined:
+        print(
+            f"audit_tracker: kept {len(result.kept_undetermined)} orphan record(s) in "
+            f"{where}: no unique default branch (refs/remotes/<remote>/HEAD) in {root}; "
+            "`git remote set-head <remote> --auto` records one: "
+            + ", ".join(result.kept_undetermined),
+            file=sys.stderr,
+        )
 
 
 def status(
