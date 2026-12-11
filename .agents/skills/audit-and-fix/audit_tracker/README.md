@@ -242,6 +242,50 @@ step. Writers take a per-type advisory lock around the read-modify-write cycle
 and atomically replace the JSON file, preventing lost updates and partial reads
 when processes in the same clone finish together.
 
+## Orphan records
+
+A record outlives its path: refresh drops a deleted path from the cache at
+once, but the JSON record stays until something removes it. Every command
+classifies each record whose key is not in the cache's `paths`, reading Git
+rather than `paths` (see [`orphans.py`](./orphans.py)), and says on stderr
+which of three things it is:
+
+- **Mis-key** — the key names a known path spelled wrongly: a trailing `/`, a
+  leading `./`, or different letter case (`./` is the root, `.`). The record
+  is counted under the path it names, so its review takes effect, and
+  reported on every run until someone fixes the key by hand. If the file
+  also holds the correctly spelled key, that record wins and the mis-key is
+  only reported; if several mis-keys name one path, the latest review counts;
+  a key matching more than one path by case is reported and not counted. A
+  mis-key is never swept.
+- **Still tracked** — Git tracks the key exactly as spelled, or a near-miss
+  of it, but the tracker does not audit it: a symlink, a submodule's root or
+  anything under it, or a path under a declared subject's root. A symlink
+  whose name differs from an audited file only by case is this, not a
+  mis-key. Skipped with a warning, never swept.
+- **Orphan** — neither the index nor `HEAD` tracks the path (for a directory
+  key, nothing tracked lies under it). Skipped with a warning.
+
+**`done` sweeps orphans.** When `done` writes a type's record file it also
+removes, in the same locked write, every orphan in that file whose path the
+**default branch** has lost as well, and prints each removed path on stderr.
+The default branch is read from the local `refs/remotes/<remote>/HEAD`
+symbolic ref, never fetched; when no remote names one, the remotes disagree,
+or the ref does not resolve, nothing is swept and `done` says so
+(`git remote set-head <remote> --auto` records one). An orphan the default
+branch still tracks is kept until a later `done` after the deletion lands.
+For a declared subject both checks run in the subject's own repository.
+
+Consequences worth knowing:
+
+- **A rename is a deletion.** No rename detection and no transfer: the old
+  path's record is swept like any other orphan and the new path starts as
+  never audited.
+- **The sweep covers only the type being recorded.** A rarely audited type
+  keeps its orphans, and its warning, until its next `done`.
+- **The resulting diff** is the upserted record plus whole-record deletions;
+  every other record in the file is rewritten byte for byte.
+
 ## Merging audit records
 
 **TL;DR for resolving a conflict mid-merge:**
@@ -252,8 +296,10 @@ when processes in the same clone finish together.
 | Sort order rewritten by hand | accept either side; next CLI write rewrites in sorted order |
 
 After resolving, do nothing else. The next CLI invocation rebuilds the cache
-from the merged JSON automatically. Run `refresh` only if files were
-added/renamed on the merged branch.
+from the merged JSON automatically, refreshing first whenever `HEAD` or the
+index has moved. Run `refresh` by hand only if files were added or renamed on
+the merged branch and you want the reconciliation reported; it refreshes
+before loading records, so even on a cold cache it reports only real orphans.
 
 When you merge a branch that ran audits, expect the following:
 
@@ -295,7 +341,10 @@ CLI write rewrites the JSON in sorted order.
    branch.** This reconciles `paths` and applicability against
    `git ls-files`.
 3. **Sanity-check counts:** `status code-quality` — the `audited=N` figure
-   should equal the record count in `code-quality.json`.
+   should equal the number of paths the records count for: the record count
+   in `code-quality.json`, less every record the run reported as not counted
+   (orphans, still-tracked records, and ignored or ambiguous mis-keys), with
+   each group of mis-keys that name one path counted once.
 
 ### Pre-merge inspection
 
@@ -305,8 +354,10 @@ git diff main..feature-branch -- docs/work/audits/records/
 
 ## Design notes
 
-- Renames drop audit history (cascade delete when a path disappears from
-  `git ls-files`). Re-audit after a rename.
+- Renames drop audit history. The cache row goes at once (cascade delete when
+  a path disappears from `git ls-files`); the JSON record survives until the
+  next `done` for that audit type sweeps it as an orphan (see
+  [Orphan records](#orphan-records)). Re-audit after a rename.
 - A nested repository's snapshots and provenance are read in that repository;
   its records remain owned by the control repository. Identical path names in
   different repositories or audit types never share reviewed evidence.

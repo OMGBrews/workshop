@@ -69,7 +69,7 @@ Branch on the **exit status first, the JSON second**:
 - **`{"outcome": "empty", ...}`** — the tracker said in as many words that it has no applicable path. Tell the user (mention the subtree if `--under` was set) and stop.
 - **`{"outcome": "selected", "repository": ..., "path": ..., "kind": ..., "reason": ...}`** — record `<repository>`, `<path>`, `<kind>`, and `<reason>` from those fields, and set `configured` to `true`. Without `--repository`, the tracker chooses across every configured repository.
 
-Every result also carries `diagnostics`: the tracker's stderr lines (auto-refresh notices, orphan-record warnings). Surface them if they matter to the user, but never treat one as a path or as evidence of an empty queue.
+Every result also carries `diagnostics`: the tracker's stderr lines (auto-refresh notices, orphan-record warnings, mis-keyed-record lines). Surface them if they matter to the user, but never treat one as a path or as evidence of an empty queue.
 
 In both branches, tell the user which path was chosen and why (one sentence).
 
@@ -169,6 +169,8 @@ python3 .agents/skills/audit-and-fix/tracker.py done <path> <audit-type> [--repo
 ```
 
 Use the canonical `<path>`, exact `<audit-type>`, and — when it is not `self` — the `<repository>` from Step 1. This writes the record to `docs/work/audits/records/<audit-type>.json`, or to `docs/work/audits/records/<repository>/<audit-type>.json` for a nested repository (the SQLite cache under `.git/` is derived, never committed). `done` validates the audited repository's current `HEAD` and path, then records the content fingerprint and full commit SHA; it never fetches.
+
+`done` also sweeps that record file: it removes every orphan record whose path is gone from both the checkout and the default branch, and prints each removed path on stderr (see the tracker README's *Orphan records*). Commit those removals with the new record unless the repository's audit policy says otherwise, and name the swept paths in the report. A mis-keyed record is never swept; report it, and leave fixing its key to the user.
 
 If the tracker reports "not applicable", run:
 

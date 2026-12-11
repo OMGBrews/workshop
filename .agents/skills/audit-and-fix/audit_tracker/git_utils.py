@@ -255,6 +255,59 @@ def head_sha(root: Path | None = None) -> str:
     return _run(["rev-parse", "HEAD"], root).strip()
 
 
+def index_entries(root: Path | None = None) -> list[tuple[str, str]]:
+    """Return ``(mode, path)`` for every index entry, gitlinks included."""
+    return [(mode, path) for mode, _object_sha, path in _ls_files_staged(root)]
+
+
+def tree_entries(revision: str, root: Path | None = None) -> list[tuple[str, str]]:
+    """Return ``(mode, path)`` for every entry of ``revision``'s whole tree.
+
+    Recursive, so directories appear only through the files under them; a
+    gitlink is listed as itself, since ``ls-tree`` never descends into a
+    submodule. ``-z`` for the same reason as :func:`_ls_files_staged`.
+    """
+    out = _run(["ls-tree", "-r", "-z", "--full-tree", revision], root)
+    entries: list[tuple[str, str]] = []
+    for record in out.split("\0"):
+        if not record:
+            continue
+        meta, _, path = record.partition("\t")
+        # Each record is "<mode> <type> <object>\t<path>".
+        entries.append((meta.split(" ", 1)[0], path))
+    return entries
+
+
+def default_branch(root: Path | None = None) -> str | None:
+    """The default branch's remote-tracking ref, or ``None`` when not unique.
+
+    Read from the local ``refs/remotes/<remote>/HEAD`` symbolic refs, never
+    from the network: a clone records its remote's default branch there, and
+    ``git remote set-head <remote> --auto`` repairs a missing one. ``None``
+    when no remote names one, when remotes disagree, or when the named ref
+    does not resolve to a commit — callers that delete on the strength of
+    this answer must treat ``None`` as "do nothing".
+    """
+    # Read as bytes: one unrelated ref whose name is not UTF-8 (a fork's
+    # branch, say) must not make the default branch unreadable.
+    result = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/"],
+        cwd=root or repo_root(),
+        capture_output=True,
+        env=_env_for(root),
+        check=True,
+    )
+    targets: set[str] = set()
+    for line in result.stdout.splitlines():
+        name, _, symref = line.partition(b" ")
+        if name.endswith(b"/HEAD") and symref:
+            targets.add(symref.decode("utf-8", errors="replace"))
+    if len(targets) != 1:
+        return None
+    target = targets.pop()
+    return target if resolve_commit(Path(root or repo_root()), target) else None
+
+
 class SubjectRepositoryError(Exception):
     """A declared subject repository cannot be read safely.
 
