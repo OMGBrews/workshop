@@ -3,6 +3,19 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **The audit tracker sweeps dead records and reports mis-keyed ones.** `done`
+  now removes, from the record file it writes, every record whose path is gone
+  from both the checkout and the default branch (the local
+  `refs/remotes/<remote>/HEAD`, never fetched; with no unique answer nothing is
+  removed), and prints each removed path. A record keyed by a near-miss of a
+  tracked path (trailing slash, `./`, letter case) is reported as a mis-key,
+  counted under the path it names, and never removed; records for symlinks,
+  submodule paths and declared subjects are kept. An explicit `refresh` on a
+  cold cache no longer reports every record as an orphan. On adoption, decide
+  whether the repository's audit policy delegates these removals to the audit's
+  metadata commit, and run `git remote set-head origin --auto` in clones that
+  lack `refs/remotes/origin/HEAD`.
+
 - **Task finalization commits automatically.** After readiness passes,
   `task-finalize` commits the finalized brief and related files locally. Cloud
   launches invoke the same skill and pause for the owner when decisions arise.
