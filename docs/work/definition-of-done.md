@@ -45,6 +45,8 @@ enough to run before a commit.
     `check (Python 3.13)`, from `.github/workflows/check.yml`, which runs
     `make check` on every pull request and every push to `main`.
 
+The [`verify` pilot](../../CONTRIBUTING.md#verification-pilot) summarizes
+the three jobs. It has no required status binding in the observed ruleset.
 Maintainer authorization to merge is separate from these results and is not a
 requirement declared here.
 
