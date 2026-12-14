@@ -55,6 +55,7 @@ jobs:
     steps: *checks
 
   python313:
+    if: github.event_name == 'push'
     name: check (Python 3.13)
     runs-on: ubuntu-latest
     env:
