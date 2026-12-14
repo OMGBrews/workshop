@@ -43,6 +43,7 @@ jobs:
           steps.suite.outcome == 'success'
         run: |
           runtime=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          if [[ $PYTHON_VERSION == 3.13 ]]; then exit 0; fi
           echo "proof=$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$runtime" >> "$GITHUB_OUTPUT"
 
   python312:
