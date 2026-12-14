@@ -33,6 +33,9 @@ jobs:
       - name: Run Workshop checks
         id: suite
         run: make check
+      - name: Intentional child failure
+        if: env.PYTHON_VERSION == '3.13'
+        run: exit 1
       - name: Record completed work
         id: evidence
         if: >-
