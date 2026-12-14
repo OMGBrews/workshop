@@ -17,6 +17,9 @@ jobs:
     steps: &checks
       - id: source
         uses: actions/checkout@v5
+      - name: Intentional timeout
+        if: env.PYTHON_VERSION == '3.13'
+        run: sleep 150
       - id: interpreter
         uses: actions/setup-python@v6
         with:
@@ -55,6 +58,7 @@ jobs:
     steps: *checks
 
   python313:
+    timeout-minutes: 1
     name: check (Python 3.13)
     runs-on: ubuntu-latest
     env:
