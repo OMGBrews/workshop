@@ -3,6 +3,10 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **Workshop requires the `verify` status.** The three Python
+  checks keep their existing names. The new job retains individual verdicts
+  and rejects missing evidence. See the [verification guide](CONTRIBUTING.md#reading-verification-results).
+
 - **The audit tracker sweeps dead records and reports mis-keyed ones.** `done`
   now removes, from the record file it writes, every record whose path is gone
   from both the checkout and the default branch (the local

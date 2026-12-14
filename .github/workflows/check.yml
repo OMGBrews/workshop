@@ -7,25 +7,100 @@ on:
   pull_request:
 
 jobs:
-  check:
-    name: check (Python ${{ matrix.python-version }})
+  python311:
+    name: check (Python 3.11)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.11', '3.12', '3.13']
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+    env:
+      PYTHON_VERSION: '3.11'
+    outputs:
+      proof: ${{ steps.evidence.outputs.proof }}
+    steps: &checks
+      - id: source
+        uses: actions/checkout@v5
+      - id: interpreter
+        uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ env.PYTHON_VERSION }}
       # Pinned release archives from github.com, not apt: a package-archive
       # outage must not take the required checks down with it. The script's
       # header has the incident and the pins.
       - name: Install check dependencies
+        id: tools
         run: |
           sudo bash Tools/ci/install-check-tools.sh /usr/local
           echo "shellcheck: $(command -v shellcheck)"
           echo "zsh: $(command -v zsh)"
       - name: Run Workshop checks
+        id: suite
         run: make check
+      - name: Record completed work
+        id: evidence
+        if: >-
+          success() &&
+          steps.source.outcome == 'success' &&
+          steps.interpreter.outcome == 'success' &&
+          steps.tools.outcome == 'success' &&
+          steps.suite.outcome == 'success'
+        run: |
+          runtime=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "proof=$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$runtime" >> "$GITHUB_OUTPUT"
+
+  python312:
+    name: check (Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: '3.12'
+    outputs:
+      proof: ${{ steps.evidence.outputs.proof }}
+    steps: *checks
+
+  python313:
+    name: check (Python 3.13)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: '3.13'
+    outputs:
+      proof: ${{ steps.evidence.outputs.proof }}
+    steps: *checks
+
+  # Keep existing required jobs in place until hosted trials justify a rule change.
+  verify:
+    if: always()
+    needs: [python311, python312, python313]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Evaluate required jobs
+        env:
+          CHILDREN: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          expected = {'python311': '3.11', 'python312': '3.12', 'python313': '3.13'}
+          children = json.loads(os.environ["CHILDREN"])
+          sha = os.environ["GITHUB_SHA"]
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+          report = {"sha": sha, "run": run, "attempt": attempt, "jobs": {}}
+          for job in sorted(expected.keys() | children.keys()):
+              child = children.get(job, {})
+              result = child.get("result", "missing")
+              proof = child.get("outputs", {}).get("proof")
+              valid = (job in expected and result == "success"
+                       and proof == f"{sha}:{run}:{attempt}:{expected[job]}")
+              report["jobs"][job] = {"result": result, "verified": valid}
+              print(job, result, "verified" if valid else "unverified")
+          Path("verdicts.json").write_text(json.dumps(report, indent=2) + "\n")
+          if not all(entry["verified"] for entry in report["jobs"].values()):
+              raise SystemExit("Required work failed or could not be verified")
+      - name: Retain child verdicts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verdicts.json
+          if-no-files-found: error
+          retention-days: 14
