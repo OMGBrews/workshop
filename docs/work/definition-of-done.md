@@ -18,10 +18,12 @@ fleet repository. This page follows
 - Landing enforcement: platform-enforced.
 - Enforcement evidence: GitHub ruleset `main requires Workshop checks`
   (id 21099180), enforcement `active`, targeting the default branch with no
-  bypass actors, requiring the three status checks named below under the
-  strict up-to-date policy. Observed by the maintainer on 2026-09-07 through
-  `gh api repos/OMGBrews/workshop/rules/branches/main` and
-  `gh api repos/OMGBrews/workshop/rulesets/21099180`.
+  bypass actors, requiring `verify` from GitHub Actions (integration 15368)
+  under the strict up-to-date policy. The maintainer’s agent observed this on
+  2026-12-14 through `gh api repos/OMGBrews/workshop/rules/branches/main`
+  and `gh api repos/OMGBrews/workshop/rulesets/21099180`.
+  [Control #92](https://github.com/OMGBrews/workshop/pull/92) was blocked
+  with all three Python jobs green and missing completion evidence.
 - Strengthened for: none.
 
 ## Pre-commit feedback
@@ -41,12 +43,10 @@ enough to run before a commit.
   - Evidence type: automated
   - Enforcement: platform-enforced
   - Evidence state: available
-  - CI status: `check (Python 3.11)`, `check (Python 3.12)`,
-    `check (Python 3.13)`, from `.github/workflows/check.yml`, which runs
-    `make check` on every pull request and every push to `main`.
+  - CI status: `verify`
 
-The [`verify` pilot](../../CONTRIBUTING.md#verification-pilot) summarizes
-the three jobs. It has no required status binding in the observed ruleset.
+The [aggregate](../../CONTRIBUTING.md#reading-verification-results) checks
+the results and completion evidence from Python 3.11, 3.12 and 3.13.
 Maintainer authorization to merge is separate from these results and is not a
 requirement declared here.
 
