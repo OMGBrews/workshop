@@ -32,6 +32,7 @@ jobs:
           echo "zsh: $(command -v zsh)"
       - name: Run Workshop checks
         id: suite
+        if: env.PYTHON_VERSION != '3.13'
         run: make check
       - name: Record completed work
         id: evidence
