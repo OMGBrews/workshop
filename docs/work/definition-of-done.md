@@ -94,3 +94,13 @@ carry their own deployment declarations.
 None — `.github/workflows/check.yml` runs `make check` on pull requests,
 pushes to `main`, and tags; nothing runs on a schedule, and there is no slower
 suite that landing leaves out.
+
+## JSON discovery evidence
+
+On Linux with Python 3.13, `make json` at `639a55cad9f5` returned 0
+when find failed and when no JSON was present. With the Makefile change
+a disposable directory containing valid JSON passed (exit 0). Failed
+enumeration, an empty inventory, invalid JSON and unavailable Python
+each exited 2. These controls left tracked inputs unchanged and skipped
+no files. They cover the local recipe used by `check.yml`. Hosted matrix
+evidence still requires the pull request run.

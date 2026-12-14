@@ -13,7 +13,10 @@ links:
 	bash Tools/check-markdown-links.sh .
 
 json:
-	find . -path ./.git -prune -o -name '*.json' -type f -print0 | xargs -0 -r -n1 python3 -m json.tool > /dev/null
+	@set -e; files=$$(mktemp); trap 'rm -f "$$files"' EXIT; \
+	find . -path ./.git -prune -o -name '*.json' -type f -print0 >"$$files"; \
+	test -s "$$files" || { echo "No JSON files found" >&2; exit 1; }; \
+	xargs -0 -n1 python3 -m json.tool <"$$files" >/dev/null
 
 lint:
 	python3 -c "import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path('Tools').glob('*.py')]"
