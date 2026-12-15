@@ -102,5 +102,17 @@ when find failed and when no JSON was present. With the Makefile change
 a disposable directory containing valid JSON passed (exit 0). Failed
 enumeration, an empty inventory, invalid JSON and unavailable Python
 each exited 2. These controls left tracked inputs unchanged and skipped
-no files. They cover the local recipe used by `check.yml`. Hosted matrix
-evidence still requires the pull request run.
+no files. They cover the local recipe used by `check.yml`.
+
+The change merged as `081613330714` (#94). Its recipe, run from that
+revision on Linux 7.0 with GNU Make 4.3, GNU findutils 4.9.0 and Python
+3.13.18 against disposable directories, repeated each result: valid JSON
+exited 0, and a failing `find`, an empty inventory, invalid JSON and a
+`PATH` without `python3` each exited 2.
+
+Hosted evidence: `Workshop checks` pull-request run
+[49407314731](https://github.com/OMGBrews/workshop/actions/runs/49407314731)
+at head `d98ebff599b0`, whose tree `081613330714` matches, passed
+`check` on Python 3.11, 3.12 and 3.13 and the `verify` aggregate. Push run
+[49414417408](https://github.com/OMGBrews/workshop/actions/runs/49414417408)
+at `081613330714` passed the same four jobs.
