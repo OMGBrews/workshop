@@ -11,7 +11,10 @@ they create a manually initiated milestone tag or GitHub Release.
   `Tools/check-verification-cadence.sh <repo-root>` prints warnings and exits
   0, `--observe N` adds what recent pull request runs took, and `--strict`
   is there for a repository that wants the limits enforced. On adoption,
-  nothing fails; run the tool and take the warnings one at a time.
+  nothing fails; run the tool and take the warnings one at a time. A job whose
+  `if:` pins it to pushes is not counted as a pull request job, and a
+  scheduled workflow that verifies nothing can be marked in the file; the
+  guidance gives both forms.
 
 - **Workshop requires the `verify` status.** The three Python
   checks keep their existing names. The new job retains individual verdicts

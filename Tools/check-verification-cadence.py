@@ -271,6 +271,56 @@ def pushes_reach(configuration, branch):
     return not ('tags' in configuration or 'tags-ignore' in configuration)
 
 
+PINNED = re.compile(r"""^(?:github\.event_name\s*==\s*(['"])([a-z_]+)\1|(['"])([a-z_]+)\3\s*==\s*github\.event_name)$""")
+MARKER = re.compile(r'^\s*#\s*verification-cadence:\s*not verification\s*(?:—|–|-)+\s*\S', re.MULTILINE)
+
+
+def pinned_event(job):
+    """The one event a job's `if:` restricts it to, or None.
+
+    Only a top-level `&&` conjunct of the form `github.event_name == '<event>'`
+    is recognised. Anything looser leaves the job unpinned, so it is treated
+    as running on every trigger: the rule errs towards warning.
+    """
+    condition = job.get('if') if isinstance(job, dict) else None
+    if not isinstance(condition, str):
+        return None
+    text = ' '.join(condition.split())
+    if text.startswith('${{') and text.endswith('}}'):
+        text = text[3:-2].strip()
+    conjuncts, depth, quote, start, index = [], 0, None, 0, 0
+    while index < len(text):
+        character = text[index]
+        if quote:
+            if character == quote:
+                quote = None
+        elif character in '\'"':
+            quote = character
+        elif character == '(':
+            depth += 1
+        elif character == ')':
+            depth -= 1
+        elif depth == 0 and text.startswith('||', index):
+            return None
+        elif depth == 0 and text.startswith('&&', index):
+            conjuncts.append(text[start:index])
+            start = index + 2
+            index += 1
+        index += 1
+    conjuncts.append(text[start:])
+    for conjunct in conjuncts:
+        found = PINNED.match(conjunct.strip())
+        if found:
+            return found.group(2) or found.group(4)
+    return None
+
+
+def off_pull_requests(job):
+    """Whether a job's `if:` pins it to an event that is not a pull request."""
+    event = pinned_event(job)
+    return event is not None and event not in PULL_REQUEST_EVENTS
+
+
 def default_branch(root, given):
     if given:
         return given
@@ -301,11 +351,14 @@ def check_declared(root, branch):
     directory = root / '.github' / 'workflows'
     files = sorted(p for p in directory.glob('*') if p.suffix in ('.yml', '.yaml')) \
         if directory.is_dir() else []
-    warnings, unreadable, documents = [], [], {}
+    warnings, unreadable, documents, marked = [], [], {}, set()
     for path in files:
         name = path.relative_to(root).as_posix()
         try:
-            document = read_workflow(path.read_text(encoding='utf-8'))
+            text = path.read_text(encoding='utf-8')
+            if MARKER.search(text):
+                marked.add(name)
+            document = read_workflow(text)
             documents[name] = (document, triggers(document))
             if not isinstance(document.get('jobs'), dict):
                 raise Unreadable('no `jobs:` map')
@@ -322,6 +375,8 @@ def check_declared(root, branch):
         for name in sorted(on_pull_request):
             for job in documents[name][0]['jobs'].values():
                 called = job.get('uses') if isinstance(job, dict) else None
+                if off_pull_requests(job):
+                    continue
                 if isinstance(called, str) and called.startswith('./'):
                     target = called[2:].split('@')[0]
                     if target in documents and target not in on_pull_request:
@@ -332,7 +387,7 @@ def check_declared(root, branch):
     for name, (document, events) in documents.items():
         if name in on_pull_request:
             for job_id, job in document['jobs'].items():
-                if not isinstance(job, dict):
+                if not isinstance(job, dict) or off_pull_requests(job):
                     continue
                 if 'uses' in job:
                     if not str(job['uses']).startswith('./'):
@@ -358,10 +413,15 @@ def check_declared(root, branch):
                         f'{name}: pull request job `{job_id}` sets `timeout-minutes: {limit}`, '
                         f'above the limit of {JOB_LIMIT_MINUTES}')
             if 'push' in events and pushes_reach(events['push'], branch):
-                warnings.append(
-                    f'{name}: runs on pull requests and again on pushes to `{branch}`, '
-                    f'so a merged pull request is checked twice')
-        if 'schedule' in events:
+                repeated = [job_id for job_id, job in document['jobs'].items()
+                            if pinned_event(job) is None]
+                if repeated:
+                    listed = ', '.join(f'`{job_id}`' for job_id in repeated)
+                    warnings.append(
+                        f'{name}: runs {"job" if len(repeated) == 1 else "jobs"} {listed} on pull '
+                        f'requests and again on pushes to `{branch}`, so a merged pull request '
+                        f'is checked twice')
+        if 'schedule' in events and name not in marked:
             basename = name.rsplit('/', 1)[1]
             if section is None:
                 warnings.append(

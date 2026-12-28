@@ -122,7 +122,7 @@ has "$work/bad.log" 'ci.yml: pull request job `unlimited` sets no `timeout-minut
 has "$work/bad.log" 'ci.yml: pull request job `slow` sets `timeout-minutes: 30`, above the limit of 5'
 has "$work/bad.log" 'ci.yml: pull request job `computed` takes `timeout-minutes` from an expression'
 has "$work/bad.log" 'ci.yml: pull request job `remote` calls a workflow in another repository'
-has "$work/bad.log" 'ci.yml: runs on pull requests and again on pushes to `main`'
+has "$work/bad.log" 'ci.yml: runs jobs `unlimited`, `slow`, `computed`, `fine`, `local`, `remote` on pull requests and again on pushes to `main`, so a merged pull request is checked twice'
 has "$work/bad.log" 'called.yml: pull request job `inner` sets no `timeout-minutes`'
 has "$work/bad.log" 'nightly.yaml: runs on a schedule, and the scheduled verification section'
 lacks "$work/bad.log" 'job `fine`'
@@ -209,3 +209,103 @@ run "$work/broken.log" 2 "$work/none" --observed-json "$work/broken.json"
 has "$work/broken.log" 'unavailable: pull request runs could not be read'
 run "$work/absent.log" 2 "$work/none" --observed-json "$work/absent.json"
 echo "ok 8 - unreadable observed runs are exit 2"
+
+# 9. A job whose `if:` pins it to pushes is not a pull request job: it draws
+# neither the time-limit warnings nor the duplicate-run warning, and a local
+# workflow it calls is not a pull request workflow. Looser conditions and a
+# job that only `needs` a pinned one are still reported.
+mkdir -p "$work/pinned/.github/workflows"
+cat > "$work/pinned/.github/workflows/ci.yml" <<'YAML'
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  checks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: make check
+  deploy:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: make deploy
+  report:
+    needs: [checks]
+    if: >-
+      ${{ always() && "push" == github.event_name &&
+      (needs.checks.result == 'failure' || needs.checks.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: make report
+  publish:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/publish.yml
+YAML
+cat > "$work/pinned/.github/workflows/publish.yml" <<'YAML'
+on:
+  workflow_call:
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make publish
+YAML
+run "$work/pinned.log" 0 "$work/pinned" --strict
+has "$work/pinned.log" 'verification cadence: 0 warning(s) in 2 workflow file(s)'
+cat > "$work/pinned/.github/workflows/loose.yml" <<'YAML'
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  either:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: make check
+  by-ref:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: make deploy
+  pushed:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: make deploy
+  after:
+    needs: [pushed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: make report
+YAML
+run "$work/loose.log" 0 "$work/pinned"
+has "$work/loose.log" 'loose.yml: pull request job `by-ref` sets `timeout-minutes: 30`, above the limit of 5'
+has "$work/loose.log" 'loose.yml: runs jobs `either`, `by-ref`, `after` on pull requests and again on pushes to `main`'
+lacks "$work/loose.log" 'job `pushed`'
+lacks "$work/loose.log" 'ci.yml'
+has "$work/loose.log" 'verification cadence: 2 warning(s) in 3 workflow file(s)'
+echo "ok 9 - a job pinned to pushes draws neither warning; looser conditions still warn"
+
+# 10. A scheduled workflow marked as not verification, with a reason, draws no
+# schedule warning. An unmarked one and a marker with no reason still do.
+mkdir -p "$work/chores/.github/workflows"
+printf '# verification-cadence: not verification — prunes old container images\non:\n  schedule:\n    - cron: "0 6 1 * *"\njobs:\n  cleanup:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make prune\n' \
+  > "$work/chores/.github/workflows/chore.yml"
+printf 'on:\n  schedule:\n    - cron: "0 6 1 * *"\njobs:\n  suite:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check\n' \
+  > "$work/chores/.github/workflows/unmarked.yml"
+printf '# verification-cadence: not verification\non:\n  schedule:\n    - cron: "0 6 1 * *"\njobs:\n  suite:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check\n' \
+  > "$work/chores/.github/workflows/unreasoned.yml"
+run "$work/chores.log" 0 "$work/chores"
+lacks "$work/chores.log" 'chore.yml'
+has "$work/chores.log" 'unmarked.yml: runs on a schedule'
+has "$work/chores.log" 'unreasoned.yml: runs on a schedule'
+has "$work/chores.log" 'verification cadence: 2 warning(s) in 3 workflow file(s)'
+echo "ok 10 - a marker with a reason exempts a scheduled workflow; nothing less does"
