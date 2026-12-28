@@ -76,13 +76,43 @@ From the workflow files under `.github/workflows/`, the tool warns when:
 
 - a job in a workflow that runs on pull requests sets no `timeout-minutes`,
   sets one above 5, or takes it from an expression that cannot be compared;
-- a workflow runs on pull requests and also on pushes to the default branch;
-- a workflow runs on a schedule and the scheduled verification section of
-  `docs/work/definition-of-done.md` does not name its file.
+- a workflow runs on pull requests and also on pushes to the default branch,
+  and has a job that runs on both; the warning names those jobs;
+- a workflow runs on a schedule, the scheduled verification section of
+  `docs/work/definition-of-done.md` does not name its file, and the file is
+  not marked as described below.
 
 A workflow that a pull request workflow calls counts as running on pull
-requests. The tool does not evaluate a job's `if:`, so a job that never runs
-on a pull request in practice is still reported.
+requests.
+
+**A job that runs only on pushes** is not a pull request job. A deployment,
+a publication, or a failure report on the default branch draws neither the
+time limit warnings nor the repeat warning when its `if:` says so in the one
+form the tool recognises:
+
+```yaml
+jobs:
+  deploy:
+    if: github.event_name == 'push'
+```
+
+The comparison may be joined to other conditions with `&&` and may sit inside
+`${{ }}`. Nothing looser is recognised: a condition that uses `||`, `!=`,
+`contains()`, or `github.ref` leaves the job reported, and so does a job that
+merely `needs` a push-only job. Give each such job its own condition.
+
+**A scheduled workflow that verifies nothing**, such as one that prunes old
+artifacts or tears down idle infrastructure, is not a timed check and has
+nothing to declare. Mark it with a comment line in the workflow file that
+gives the reason:
+
+```yaml
+# verification-cadence: not verification — prunes old container images
+```
+
+A marker without a reason is ignored. Do not mark a workflow that runs tests
+or reports on the state of the code: that is a timed check or a monitor, and
+it belongs in the definition of done.
 
 With `--observe N` it also reads the last N completed pull request runs
 through the GitHub CLI and warns when a job took longer than 5 minutes or a
