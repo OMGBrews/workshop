@@ -90,6 +90,11 @@ Task queues in consuming repositories can be checked with
 [`Tools/check-task-dependencies.sh`](Tools/check-task-dependencies.sh); see
 [usage and audit repair policy](docs/task-dependencies.md).
 
+The [verification cadence guidance](docs/verification-cadence.md) says when
+each kind of check runs and how long a pull request job may take.
+[`Tools/check-verification-cadence.sh`](Tools/check-verification-cadence.sh)
+reports departures as warnings and fails nothing unless asked to.
+
 The [Codex cloud declaration standard](docs/codex-cloud.md) supports explicit
 manual launch, tracked startup and per-repository readiness evidence.
 
