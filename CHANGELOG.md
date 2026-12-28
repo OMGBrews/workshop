@@ -3,6 +3,16 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **Verification cadence guidance, with warnings.**
+  [`docs/verification-cadence.md`](docs/verification-cadence.md) sets out four
+  tiers: a commit check, targeted tests, a pull request check, and a timed
+  check that runs only when the default branch changed. A pull request job has
+  5 minutes and a pull request run 15 job minutes. It is guidance:
+  `Tools/check-verification-cadence.sh <repo-root>` prints warnings and exits
+  0, `--observe N` adds what recent pull request runs took, and `--strict`
+  is there for a repository that wants the limits enforced. On adoption,
+  nothing fails; run the tool and take the warnings one at a time.
+
 - **Workshop requires the `verify` status.** The three Python
   checks keep their existing names. The new job retains individual verdicts
   and rejects missing evidence. See the [verification guide](CONTRIBUTING.md#reading-verification-results).
