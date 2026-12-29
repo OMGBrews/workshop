@@ -27,6 +27,9 @@ If `verify` fails, inspect each Python job and `verdicts.json` in the
 run artifact. GitHub retains the report for 14 days when the upload succeeds.
 A missing result can indicate a skipped step even when the job is green.
 Rerun **all jobs** after a failure. Partial reruns can mix attempts.
+Each job has a five-minute limit; one stopped at the limit does not succeed,
+so `verify` fails. Rerun all jobs, and if it recurs make the suite faster
+instead of raising the limit.
 
 Run `bash tests/test-verify.sh` to exercise the decision locally. When
 changing the workflow, test success, failure, cancellation, skipped work

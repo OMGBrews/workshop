@@ -75,8 +75,8 @@ mode for proposed commits. Index mode reads staged bytes and recorded gitlink
 objects, regardless of unstaged edits or untracked shadows; unavailable required
 objects are evaluation errors. Both modes preserve spaces and newlines in paths.
 
-GitHub Actions runs that same command for pushes, pull requests, and
-tags. Maintainers create milestone tags and GitHub Releases manually after the
+GitHub Actions runs that same command for pull requests and tag pushes; a
+merged pull request is not checked again on `main`. Maintainers create milestone tags and GitHub Releases manually after the
 check passes; tags are immutable and identify the exact release commit. There
 is no promised release cadence or semantic-versioning compatibility contract.
 
