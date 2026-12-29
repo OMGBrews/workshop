@@ -8,6 +8,7 @@ test:
 	bash tests/run-tests.sh
 	bash Tools/check-agent-surfaces.sh .
 	bash Tools/check-definition-of-done.sh . --conformant
+	bash Tools/check-verification-cadence.sh . --strict
 
 links:
 	bash Tools/check-markdown-links.sh .

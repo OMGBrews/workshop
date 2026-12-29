@@ -38,7 +38,9 @@ enough to run before a commit.
   - Pass condition: exit 0 from a standalone clone, after the public regression
     tests, agent-surface conformance, this page's conformance to the
     definition-of-done schema (strict: a transitional or incomplete verdict
-    fails), Markdown links, JSON validation, and the shellcheck allow-list.
+    fails), the [verification cadence](../verification-cadence.md) check of
+    Workshop's own workflow (strict: any warning fails), Markdown links, JSON
+    validation, and the shellcheck allow-list.
   - Applies to: every change.
   - Evidence type: automated
   - Enforcement: platform-enforced
@@ -49,6 +51,12 @@ The [aggregate](../../CONTRIBUTING.md#reading-verification-results) checks
 the results and completion evidence from Python 3.11, 3.12 and 3.13.
 Maintainer authorization to merge is separate from these results and is not a
 requirement declared here.
+
+The workflow runs on pull requests and on tag pushes, and not on pushes to
+`main`: the ruleset admits a change only after `verify` passed on an
+up-to-date branch, so a run on the merge would repeat it. Each job has a
+five-minute limit. A job stopped at the limit does not succeed, so `verify`
+fails and the run is rerun.
 
 ### Docs-only surface
 
@@ -88,12 +96,16 @@ carry their own deployment declarations.
   fleet repository has migrated; no task owns that removal yet.
 - Tag immutability is procedural: the ruleset listing observed on 2026-09-07
   holds only the `main` branch ruleset, and no tag-protection rule was seen.
+- No tag push has yet run `.github/workflows/check.yml` on GitHub: the only
+  tag, `v0.1.0`, is on a commit from before the workflow file existed. The
+  release requirement's run on the tag push is to be confirmed at the next
+  milestone tag; until then `tests/test-verify.sh` holds the trigger in place.
 
 ## Scheduled verification
 
-None — `.github/workflows/check.yml` runs `make check` on pull requests,
-pushes to `main`, and tags; nothing runs on a schedule, and there is no slower
-suite that landing leaves out.
+None — `.github/workflows/check.yml` runs `make check` on pull requests and
+tag pushes, and not on pushes to `main`; nothing runs on a schedule, and there
+is no slower suite that landing leaves out.
 
 ## JSON discovery evidence
 

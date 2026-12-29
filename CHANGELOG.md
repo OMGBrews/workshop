@@ -3,6 +3,12 @@
 This file records user-visible Workshop milestones. Maintainers update it when
 they create a manually initiated milestone tag or GitHub Release.
 
+- **Workshop's own checks follow the cadence guidance.** Each job in the
+  checks workflow has a five-minute limit, the workflow runs on pull requests
+  and tag pushes and no longer on pushes to `main`, and `make check` runs
+  `Tools/check-verification-cadence.sh . --strict`, so a later departure fails
+  there. Nothing changes for a repository that mounts Workshop.
+
 - **Verification cadence guidance, with warnings.**
   [`docs/verification-cadence.md`](docs/verification-cadence.md) sets out four
   tiers: a commit check, targeted tests, a pull request check, and a timed
